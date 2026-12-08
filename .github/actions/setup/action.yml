@@ -1,5 +1,5 @@
 name: Setup
-description: Install pnpm, Node from package.json, and the workspace dependencies.
+description: Install pnpm, Node from .nvmrc, and the workspace dependencies.
 runs:
   using: composite
   steps:
