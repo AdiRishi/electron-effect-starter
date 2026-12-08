@@ -19,7 +19,7 @@ Built with Effect 4, Electron 45, React 19, TypeScript 7, Vite, Tailwind CSS 4, 
 
 ## Get started
 
-You need [pnpm](https://pnpm.io). It installs the right Node version for you.
+You need Node.js 24 or later and [pnpm](https://pnpm.io).
 
 ```bash
 npx degit AdiRishi/electron-effect-starter my-app
