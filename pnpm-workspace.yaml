@@ -1,0 +1,112 @@
+packages:
+  - apps/*
+  - packages/*
+  - tooling/*
+  - scripts
+
+allowBuilds:
+  bufferutil: false
+  electron: false
+  electron-winstaller: false
+  esbuild: true
+  utf-8-validate: false
+
+catalog:
+  "@effect/atom-react": 4.2.1
+  "@effect/platform-node": 4.2.1
+  "@effect/platform-node-shared": 4.2.1
+  "@effect/tsgo": 0.74.2
+  "@effect/vitest": 4.2.1
+  "@oxlint/plugins": 1.97.0
+  "@tailwindcss/node": 4.3.3
+  "@tailwindcss/oxide": 4.3.3
+  "@tailwindcss/vite": 4.3.3
+  "@tanstack/react-router": 1.171.0
+  "@tanstack/router-plugin": 1.170.1
+  "@types/node": 24.12.4
+  "@types/react": ~19.3.0
+  "@types/react-dom": ~19.3.0
+  "@types/ws": 8.18.2
+  "@ui-sdk/core": 0.1.0-beta.24
+  "@ui-sdk/react": 0.1.0-beta.24
+  "@vitejs/plugin-react": 6.3.1
+  "@vitest/browser-playwright": 5.1.2
+  acorn: 8.19.0
+  effect: 4.2.1
+  electron: 45.6.1
+  electron-builder: 26.16.1
+  electron-updater: 6.8.9
+  lightningcss: 1.33.0
+  lucide-react: 1.89.0
+  oxfmt: 0.82.0
+  oxlint: 1.97.0
+  oxc-transform-react: 0.156.0
+  playwright: 1.64.1
+  react: 19.3.0
+  react-dom: 19.3.0
+  tailwindcss: 4.3.3
+  tsdown: 0.23.9
+  turbo: 2.11.14
+  vite: 8.4.2
+  vitest: 5.1.2
+  ws: 8.22.0
+  yaml: 2.9.0
+
+overrides:
+  "@effect/atom-react": "catalog:"
+  "@effect/platform-node": "catalog:"
+  "@effect/platform-node-shared": "catalog:"
+  "@effect/vitest": "catalog:"
+  "@tailwindcss/node": "catalog:"
+  "@tailwindcss/oxide": "catalog:"
+  "@tailwindcss/vite": "catalog:"
+  "@types/node": "catalog:"
+  "@types/ws@^8": "catalog:"
+  app-builder-lib: 26.16.1
+  dbus-next: 0.10.2
+  "dbus-next>usocket": "-"
+  effect: "catalog:"
+  electron-updater: "catalog:"
+  lightningcss: "catalog:"
+  tailwindcss: "catalog:"
+  vite: "catalog:"
+  vitest: "catalog:"
+  "ws@^8": "catalog:"
+
+patchedDependencies:
+  app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
+  dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
+  electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
+
+strictPeerDependencies: true
+
+peerDependencyRules:
+  allowAny:
+    - typescript
+    - vite
+  allowedVersions:
+    vite: "*"
+    vitest: "*"
+
+permissions:
+  "@tanstack/react-router":
+    skills: false
+  "@tanstack/router-plugin":
+    skills: false
+  "@ui-sdk/core":
+    skills: false
+  tsdown:
+    skills: false
+
+minimumReleaseAgeExclude:
+  - vite@8.4.2
+  - "@yuku-toolchain/darwin-arm64@0.30.1"
+  - "@yuku-toolchain/darwin-x64@0.30.1"
+  - "@yuku-toolchain/linux-arm64@0.30.1"
+  - "@yuku-toolchain/linux-x64@0.30.1"
+  - "@yuku-toolchain/win32-arm64@0.30.1"
+  - "@yuku-toolchain/win32-x64@0.30.1"
+  - rolldown-plugin-dts@0.30.5
+  - tsdown@0.23.9
+  - yuku@0.30.1
+  - lucide-react@1.89.0

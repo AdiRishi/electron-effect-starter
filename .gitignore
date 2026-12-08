@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-electron/
 release/
+release-mock/
 *.tsbuildinfo
 *.log
 .DS_Store

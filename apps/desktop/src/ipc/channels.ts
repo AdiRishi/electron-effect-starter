@@ -1,0 +1,12 @@
+export const GET_APP_INFO_CHANNEL = "desktop:get-app-info";
+export const GET_LOCAL_SERVER_URL_CHANNEL = "desktop:get-local-server-url";
+export const GET_LOCAL_AUTH_TOKEN_CHANNEL = "desktop:get-local-auth-token";
+export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+export const GET_THEME_CHANNEL = "desktop:get-theme";
+export const SET_THEME_CHANNEL = "desktop:set-theme";
+export const UPDATE_STATE_CHANNEL = "desktop:update-state";
+export const UPDATE_GET_STATE_CHANNEL = "desktop:update-get-state";
+export const UPDATE_CHECK_CHANNEL = "desktop:update-check";
+export const UPDATE_DOWNLOAD_CHANNEL = "desktop:update-download";
+export const UPDATE_INSTALL_CHANNEL = "desktop:update-install";
+export const MENU_ACTION_CHANNEL = "desktop:menu-action";

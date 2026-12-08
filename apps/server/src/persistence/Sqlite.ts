@@ -1,0 +1,142 @@
+import * as NodeSqliteClient from "@starter/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
+import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+
+const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+
+export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
+  "ServerOwnsDatabaseError",
+  { stateDir: Schema.String },
+) {
+  override get message(): string {
+    return `A running server owns ${this.stateDir}, and this command would change its database schema. Use the CLI that matches the running server, or stop that server, then retry. The database was not changed.`;
+  }
+}
+
+// SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
+const DAMAGED_SQLITE_CODES = new Set([11, 26]);
+
+const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
+  const seen = new Set<unknown>();
+  let cause: unknown = error.cause;
+  while (Predicate.isObject(cause) && !seen.has(cause)) {
+    seen.add(cause);
+    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) {
+      return true;
+    }
+    cause = cause.cause;
+  }
+  return false;
+};
+
+// Keeps the SqlError type so callers' error channels do not change; the original stays as the cause.
+const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
+  new SqlError.SqlError({
+    reason: new SqlError.UnknownError({
+      cause,
+      operation: "open",
+      message: `The database at ${dbPath} is damaged or is not a SQLite database, so the server cannot start. To recover, stop the server, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. The server creates a new database on the next start.`,
+    }),
+  });
+
+// CLI commands open the server's database from another process; migrating behind its owner
+// changes the schema it runs on.
+const runMigrationsAsOwner = Effect.fn("Sqlite.runMigrationsAsOwner")(function* () {
+  // With nothing pending, runMigrations only validates the recorded history and writes nothing.
+  if (!(yield* hasPendingMigrations())) return yield* runMigrations();
+  const { stateDir, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+  yield* ServerOwnership.acquireServerOwnership({
+    stateDir,
+    runtimeStatePath: serverRuntimeStatePath,
+  }).pipe(
+    Effect.catchTags({
+      ServerAlreadyRunningError: (error) =>
+        Effect.fail(new ServerOwnsDatabaseError({ stateDir: error.stateDir })),
+    }),
+  );
+  return yield* runMigrations();
+}, Effect.scoped);
+
+const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The CLI and the server write from separate processes; wait rather than fail with SQLITE_BUSY.
+      yield* sql`PRAGMA busy_timeout = 5000;`;
+      yield* sql`PRAGMA foreign_keys = ON;`;
+      // auto_vacuum only takes effect before the first table exists.
+      const tables = yield* sql<{
+        readonly count: number;
+      }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+      if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      // NORMAL syncs only at WAL checkpoints: an app crash loses nothing, and power loss can roll
+      // back commits after the last checkpoint without corruption.
+      yield* sql`PRAGMA synchronous = NORMAL;`;
+      // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
+      yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+      yield* sql`PRAGMA temp_store = MEMORY;`;
+      // PASSIVE checkpoints retain the peak WAL size until the last connection closes.
+      yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+      yield* migrate;
+    }).pipe(Effect.withSpan("Sqlite.setup")),
+  );
+
+const layerSetup = makeLayerSetup(runMigrations());
+
+const makeLayerFromPath = <E, R>(setup: Layer.Layer<never, E, R>) =>
+  Effect.fn("Sqlite.layerFromPath")(function* (dbPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+
+    return Layer.provideMerge(
+      setup,
+      NodeSqliteClient.layer({
+        filename: dbPath,
+        readerWorker: true,
+        // A slow disk then delays writes instead of freezing every client.
+        writerWorker: true,
+        spanAttributes: { "db.name": path.basename(dbPath) },
+      }),
+    ).pipe(
+      Layer.catchTag("SqlError", (error) =>
+        Layer.effect(
+          SqlClient.SqlClient,
+          Effect.fail(
+            SqlError.isSqlError(error) && isDamagedDatabase(error)
+              ? damagedDatabaseError(dbPath, error)
+              : error,
+          ),
+        ),
+      ),
+    );
+  }, Layer.unwrap);
+
+export const layerFromPath = makeLayerFromPath(layerSetup);
+
+export const layerMemory = Layer.provideMerge(
+  layerSetup,
+  NodeSqliteClient.layer({ filename: ":memory:" }),
+);
+
+export const layerConfig = Layer.unwrap(
+  ServerConfig.ServerConfig.useSync(({ dbPath }) => layerFromPath(dbPath)),
+);
+
+/** For CLI commands: pending migrations run only while no server owns the state directory. */
+export const layerCliConfig = Layer.unwrap(
+  ServerConfig.ServerConfig.useSync(({ dbPath }) =>
+    makeLayerFromPath(makeLayerSetup(runMigrationsAsOwner()))(dbPath),
+  ),
+);

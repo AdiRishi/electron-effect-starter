@@ -1,0 +1,28 @@
+{
+  "name": "@starter/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch-path=src --watch-path=../../packages/contracts/src --watch-path=../../packages/shared/src src/bin.ts",
+    "start": "node dist/bin.mjs",
+    "build": "tsdown",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/platform-node-shared": "catalog:",
+    "@starter/contracts": "workspace:*",
+    "@starter/shared": "workspace:*",
+    "effect": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:"
+  }
+}

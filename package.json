@@ -1,0 +1,43 @@
+{
+  "name": "electron-effect-starter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev-runner.ts dev",
+    "dev:server": "node scripts/dev-runner.ts dev:server",
+    "dev:web": "node scripts/dev-runner.ts dev:web",
+    "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
+    "start": "pnpm --filter @starter/server start",
+    "start:desktop": "pnpm --filter @starter/desktop start",
+    "start:mock-update-server": "node scripts/mock-update-server.ts",
+    "build": "turbo run build",
+    "build:desktop": "turbo run build --filter=@starter/desktop...",
+    "typecheck": "turbo run typecheck",
+    "tc": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "oxlint --disable-nested-config --report-unused-disable-directives",
+    "fmt": "oxfmt --write",
+    "fmt:check": "oxfmt --check",
+    "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
+    "dist:desktop:dmg": "node scripts/build-desktop-artifact.ts --platform mac --target dmg",
+    "dist:desktop:dmg:arm64": "node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64",
+    "dist:desktop:dmg:x64": "node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch x64",
+    "dist:desktop:linux": "node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64",
+    "dist:desktop:win": "node scripts/build-desktop-artifact.ts --platform win --target nsis",
+    "release:smoke": "node scripts/release-smoke.ts",
+    "sync:repos": "node scripts/sync-repos.ts",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules tooling/*/node_modules scripts/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .turbo"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "turbo": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.10.0"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

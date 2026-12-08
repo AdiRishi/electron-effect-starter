@@ -1,0 +1,35 @@
+{
+  "name": "@starter/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/boot.cjs",
+  "scripts": {
+    "ensure:electron": "node scripts/ensure-electron-runtime.mjs",
+    "dev": "node scripts/dev-electron.mjs",
+    "start": "node scripts/start-electron.mjs",
+    "build": "tsdown && node scripts/verify-preload-bundle.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/platform-node-shared": "catalog:",
+    "@starter/contracts": "workspace:*",
+    "@starter/shared": "workspace:*",
+    "dbus-next": "0.10.2",
+    "effect": "catalog:",
+    "electron-updater": "catalog:",
+    "ffi-rs": "1.3.2"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "acorn": "catalog:",
+    "electron": "catalog:",
+    "electron-builder": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:"
+  },
+  "productName": "Electron Effect Starter"
+}

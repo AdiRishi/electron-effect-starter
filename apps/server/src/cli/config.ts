@@ -1,0 +1,216 @@
+import { DesktopBackendBootstrap, PortSchema } from "@starter/contracts";
+import * as HostProcess from "@starter/shared/HostProcess";
+import { isWildcardHost, normalizeHostname } from "@starter/shared/hostClassification";
+import * as NetService from "@starter/shared/Net";
+import { Flag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import type * as LogLevel from "effect/LogLevel";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { readBootstrapEnvelope } from "../bootstrap.ts";
+import * as ServerConfig from "../config.ts";
+import { isServerOwnershipHeld } from "../serverOwnership.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+
+const DEFAULT_BASE_DIR_NAME = ".electron-effect-starter";
+
+const modeFlag = Flag.Literals("mode", ServerConfig.RuntimeMode.literals).pipe(
+  Flag.withDescription("Runtime mode. A desktop bootstrap envelope selects `desktop`."),
+  Flag.optional,
+);
+const portFlag = Flag.Int("port").pipe(
+  Flag.withSchema(PortSchema),
+  Flag.withDescription("Port for the HTTP and WebSocket server."),
+  Flag.optional,
+);
+const hostFlag = Flag.String("host").pipe(
+  Flag.withDescription("Interface to bind, such as 127.0.0.1 or 0.0.0.0. Defaults to 127.0.0.1."),
+  Flag.optional,
+);
+export const baseDirFlag = Flag.String("base-dir").pipe(
+  Flag.withDescription(
+    "Data directory; runtime state is stored under userdata (equivalent to STARTER_HOME).",
+  ),
+  Flag.optional,
+);
+export const devUrlFlag = Flag.String("dev-url").pipe(
+  Flag.withSchema(Schema.URLFromString),
+  Flag.withDescription("Vite dev server URL to redirect to (equivalent to VITE_DEV_SERVER_URL)."),
+  Flag.optional,
+);
+const noBrowserFlag = Flag.Boolean("no-browser").pipe(
+  Flag.withDescription("Do not open a browser on startup."),
+  Flag.optional,
+);
+const bootstrapFdFlag = Flag.Int("bootstrap-fd").pipe(
+  Flag.withDescription("Read the desktop bootstrap envelope from this file descriptor."),
+  Flag.optional,
+);
+const logWebSocketEventsFlag = Flag.Boolean("log-websocket-events").pipe(
+  Flag.withDescription("Log HTTP and WebSocket requests (equivalent to STARTER_LOG_WS_EVENTS)."),
+  Flag.withAlias("log-ws-events"),
+  Flag.optional,
+);
+
+export const serverCommandFlags = {
+  mode: modeFlag,
+  port: portFlag,
+  host: hostFlag,
+  baseDir: baseDirFlag,
+  devUrl: devUrlFlag,
+  noBrowser: noBrowserFlag,
+  bootstrapFd: bootstrapFdFlag,
+  logWebSocketEvents: logWebSocketEventsFlag,
+} as const;
+
+export interface CliServerFlags {
+  readonly mode: Option.Option<ServerConfig.RuntimeMode>;
+  readonly port: Option.Option<number>;
+  readonly host: Option.Option<string>;
+  readonly baseDir: Option.Option<string>;
+  readonly devUrl: Option.Option<URL>;
+  readonly noBrowser: Option.Option<boolean>;
+  readonly bootstrapFd: Option.Option<number>;
+  readonly logWebSocketEvents: Option.Option<boolean>;
+}
+
+const optional = <A>(config: Config.Config<A>) =>
+  config.pipe(Config.option, Config.map(Option.getOrUndefined));
+
+const EnvServerConfig = Config.all({
+  logLevel: Config.LogLevel("STARTER_LOG_LEVEL").pipe(Config.withDefault("Info")),
+  mode: optional(Config.schema(ServerConfig.RuntimeMode, "STARTER_MODE")),
+  port: optional(Config.Port("STARTER_PORT")),
+  host: optional(Config.String("STARTER_HOST")),
+  home: optional(Config.String("STARTER_HOME")),
+  devUrl: optional(Config.URL("VITE_DEV_SERVER_URL")),
+  devAllowedOrigins: Config.String("STARTER_DEV_ALLOWED_ORIGINS").pipe(
+    Config.withDefault(""),
+    Config.map((value) =>
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0),
+    ),
+  ),
+  noBrowser: optional(Config.Boolean("STARTER_NO_BROWSER")),
+  bootstrapFd: optional(Config.Int("STARTER_BOOTSTRAP_FD")),
+  logWebSocketEvents: optional(Config.Boolean("STARTER_LOG_WS_EVENTS")),
+});
+
+const firstOf = <A>(...values: ReadonlyArray<A | undefined>): A | undefined =>
+  values.find((value) => value !== undefined);
+
+const normalizeBindHost = (host: string): string =>
+  isWildcardHost(host)
+    ? normalizeHostname(host)
+    : normalizeHostname(host) === "localhost"
+      ? "127.0.0.1"
+      : host;
+
+/**
+ * The data directory comes from `--base-dir`, then `STARTER_HOME`, then `~/.electron-effect-starter`.
+ * Dev servers default to their own state directory so they never share a database with an
+ * installed build.
+ */
+export const resolveStateLocation = Effect.fn("cli.config.resolveStateLocation")(function* (
+  flags: Pick<CliServerFlags, "baseDir" | "devUrl">,
+) {
+  const env = yield* EnvServerConfig;
+  const path = yield* Path.Path;
+  const devUrl = firstOf(Option.getOrUndefined(flags.devUrl), env.devUrl);
+  const explicit = firstOf(Option.getOrUndefined(flags.baseDir), env.home)?.trim();
+  const baseDir = path.resolve(
+    explicit || path.join(yield* HostProcess.HomeDirectory, DEFAULT_BASE_DIR_NAME),
+  );
+  const stateDir = path.join(baseDir, devUrl !== undefined && !explicit ? "dev" : "userdata");
+  return { baseDir, stateDir, devUrl };
+});
+
+const rejectRunningServer = Effect.fn("cli.config.rejectRunningServer")(function* (
+  paths: ServerConfig.ServerDerivedPaths,
+) {
+  const runtime = yield* readPersistedServerRuntimeState(paths.serverRuntimeStatePath);
+  if (
+    Option.isSome(runtime) &&
+    runtime.value.pid !== process.pid &&
+    isProcessAlive(runtime.value.pid) &&
+    isServerOwnershipHeld(paths.stateDir)
+  ) {
+    return yield* new CliError.UserError({
+      cause: `A server is already running for ${paths.stateDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). Run \`starter pair\` and open the pairing URL it prints, or stop that server first.`,
+    });
+  }
+});
+
+export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(function* (
+  flags: CliServerFlags,
+  cliLogLevel: Option.Option<LogLevel.LogLevel>,
+  options: { readonly startupPresentation: ServerConfig.StartupPresentation },
+) {
+  const env = yield* EnvServerConfig;
+  const path = yield* Path.Path;
+  const bootstrapFd = firstOf(Option.getOrUndefined(flags.bootstrapFd), env.bootstrapFd);
+  const bootstrap =
+    bootstrapFd === undefined
+      ? undefined
+      : Option.getOrUndefined(yield* readBootstrapEnvelope(DesktopBackendBootstrap, bootstrapFd));
+
+  const mode =
+    firstOf(Option.getOrUndefined(flags.mode), env.mode) ??
+    (bootstrap === undefined ? "web" : "desktop");
+  const { baseDir, stateDir, devUrl } =
+    bootstrap === undefined
+      ? yield* resolveStateLocation(flags)
+      : {
+          baseDir: path.dirname(bootstrap.stateDir),
+          stateDir: bootstrap.stateDir,
+          devUrl: bootstrap.devUrl === undefined ? undefined : new URL(bootstrap.devUrl),
+        };
+  const paths = yield* ServerConfig.deriveServerPaths(stateDir);
+
+  if (mode === "web") yield* rejectRunningServer(paths);
+  yield* ServerConfig.ensureServerDirectories(paths);
+
+  const host = normalizeBindHost(
+    firstOf(Option.getOrUndefined(flags.host), env.host, bootstrap?.host) ?? "127.0.0.1",
+  );
+  const requestedPort = firstOf(Option.getOrUndefined(flags.port), env.port, bootstrap?.port);
+  const port =
+    requestedPort ??
+    (mode === "desktop"
+      ? ServerConfig.DEFAULT_PORT
+      : yield* NetService.NetService.use((net) =>
+          net.findAvailablePort(ServerConfig.DEFAULT_PORT, host),
+        ));
+
+  const startupPresentation = options.startupPresentation;
+  const noBrowser =
+    startupPresentation === "headless" ||
+    (firstOf(Option.getOrUndefined(flags.noBrowser), env.noBrowser) ?? mode === "desktop");
+
+  return ServerConfig.ServerConfig.of({
+    logLevel: Option.getOrElse(cliLogLevel, () => env.logLevel),
+    mode,
+    port,
+    host,
+    baseDir,
+    ...paths,
+    staticDir: devUrl === undefined ? yield* ServerConfig.resolveStaticDir() : undefined,
+    devUrl,
+    devAllowedOrigins: env.devAllowedOrigins,
+    noBrowser,
+    startupPresentation,
+    desktopBootstrapToken: bootstrap?.desktopBootstrapToken,
+    desktopBootstrapSecret: bootstrap?.desktopBootstrapSecret,
+    desktopReadinessSecret: bootstrap?.desktopReadinessSecret,
+    controlFd: bootstrap?.controlFd,
+    logWebSocketEvents:
+      firstOf(Option.getOrUndefined(flags.logWebSocketEvents), env.logWebSocketEvents) ??
+      devUrl !== undefined,
+  });
+});
