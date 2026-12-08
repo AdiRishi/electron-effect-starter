@@ -2,7 +2,6 @@ export * from "./baseSchemas.ts";
 export * from "./auth.ts";
 export * from "./environment.ts";
 export * from "./environmentHttp.ts";
-export * from "./remoteAccess.ts";
 export * from "./server.ts";
 export * from "./notes.ts";
 export * from "./rpc.ts";

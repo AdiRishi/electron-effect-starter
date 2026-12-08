@@ -331,9 +331,9 @@ const make = Effect.gen(function* () {
       }
       return { action: "deny" };
     });
-    // Chromium grants an OS protocol handoff when nothing answers; links go through ElectronShell only.
+    // Deny browser permissions by default so links cannot invoke OS handlers and the renderer stays least-privilege.
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+      callback(permission === "clipboard-sanitized-write"),
     );
     window.webContents.on("will-navigate", (event, url) => {
       if (isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url })) return;

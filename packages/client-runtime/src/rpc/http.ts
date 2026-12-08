@@ -90,6 +90,12 @@ export const bearerHeaders = (
 ): { readonly authorization?: string } =>
   token === null ? {} : { authorization: `Bearer ${Redacted.value(token)}` };
 
+/** Browser requests ride the session cookie; desktop sends a bearer token against wildcard CORS. */
+export const authRequestInit = (token: Redacted.Redacted<string> | null): RequestInit => ({
+  cache: "no-store",
+  credentials: token === null ? "include" : "omit",
+});
+
 const toRequestError = (requestUrl: string, cause: unknown): EnvironmentHttpRequestError => {
   if (isDeclaredEnvironmentHttpError(cause)) return cause;
   if (Schema.isSchemaError(cause)) {

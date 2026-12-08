@@ -72,14 +72,6 @@
       "types": "./src/KeyedLock.ts",
       "import": "./src/KeyedLock.ts"
     },
-    "./nodeRuntime": {
-      "types": "./src/nodeRuntime.ts",
-      "import": "./src/nodeRuntime.ts"
-    },
-    "./appImageRuntimeEnv": {
-      "types": "./src/appImageRuntimeEnv.ts",
-      "import": "./src/appImageRuntimeEnv.ts"
-    },
     "./databaseMigrationLog": {
       "types": "./src/databaseMigrationLog.ts",
       "import": "./src/databaseMigrationLog.ts"

@@ -1,26 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  createAdvertisedEndpoint,
-  type CreateAdvertisedEndpointInput,
-} from "./advertisedEndpoint.ts";
+import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "./advertisedEndpoint.ts";
 
-describe("createAdvertisedEndpoint", () => {
-  const input = {
-    id: "e1",
-    label: "Local",
-    provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
-    reachability: "loopback",
-    source: "desktop-core",
-  } satisfies Omit<CreateAdvertisedEndpointInput, "httpBaseUrl">;
+describe("advertisedEndpoint", () => {
+  it("normalizes HTTP and WebSocket URLs to an origin base URL", () => {
+    expect(normalizeHttpBaseUrl("http://127.0.0.1:3773/notes?a=1#hash")).toBe(
+      "http://127.0.0.1:3773/",
+    );
+    expect(normalizeHttpBaseUrl("wss://example.com/ws")).toBe("https://example.com/");
+  });
 
-  it("marks plain-http endpoints as mixed-content blocked for hosted apps", () => {
-    const endpoint = createAdvertisedEndpoint({
-      ...input,
-      httpBaseUrl: "http://192.168.1.10:8317",
-    });
-    expect(endpoint.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
-    expect(endpoint.compatibility.desktopApp).toBe("compatible");
-    expect(endpoint.wsBaseUrl).toBe("ws://192.168.1.10:8317/");
+  it("derives matching ws and wss base URLs", () => {
+    expect(deriveWsBaseUrl("http://127.0.0.1:3773/app")).toBe("ws://127.0.0.1:3773/");
+    expect(deriveWsBaseUrl("https://example.com/app")).toBe("wss://example.com/");
   });
 });

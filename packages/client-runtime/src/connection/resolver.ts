@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { fetchEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { PrimaryEnvironmentAuth } from "../platform/capabilities.ts";
 import {
+  authRequestInit,
   bearerHeaders,
   DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
   environmentEndpointUrl,
@@ -121,14 +122,7 @@ const make = Effect.gen(function* () {
       environmentEndpointUrl(target.httpBaseUrl, WS_TICKET_PATH),
       DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
       client.auth.wsTicket({ headers: bearerHeaders(bearerToken) }),
-    ).pipe(
-      // Desktop uses a bearer token across the custom-scheme origin, where the server sends
-      // wildcard CORS; omitting cookies avoids a credentialed CORS rejection.
-      Effect.provideService(FetchHttpClient.RequestInit, {
-        cache: "no-store",
-        credentials: bearerToken === null ? "include" : "omit",
-      }),
-    );
+    ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(bearerToken)));
   });
 
   const prepare = Effect.fn("ConnectionResolver.prepare")(

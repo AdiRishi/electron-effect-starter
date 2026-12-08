@@ -5,23 +5,17 @@ import type {
 } from "@starter/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { PrimaryEnvironmentAuth } from "../platform/capabilities.ts";
 import {
+  authRequestInit,
   bearerHeaders,
   DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
   environmentEndpointUrl,
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpClient,
 } from "../rpc/http.ts";
-
-const authRequestInit = (bearerToken: Redacted.Redacted<string> | null) => ({
-  cache: "no-store" as const,
-  // Desktop authenticates cross-origin with a bearer token against wildcard CORS.
-  credentials: (bearerToken === null ? "include" : "omit") as RequestCredentials,
-});
 
 const currentBearerToken = PrimaryEnvironmentAuth.pipe(
   Effect.flatMap((auth) => auth.bearerToken),

@@ -124,8 +124,13 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.bundles.outputs.version }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ matrix.platform == 'mac' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ matrix.platform == 'mac' && secrets.APPLE_API_ISSUER || '' }}
+          WIN_CSC_LINK: ${{ matrix.platform == 'win' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           args=(
@@ -135,7 +140,7 @@ jobs:
             --build-version "$VERSION"
             --skip-build
           )
-          if [[ -n "${CSC_LINK:-}" ]]; then
+          if [[ -n "${CSC_LINK:-}" || -n "${WIN_CSC_LINK:-}" ]]; then
             args+=(--signed)
           fi
           pnpm dist:desktop:artifact "${args[@]}"
