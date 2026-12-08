@@ -1,0 +1,62 @@
+{
+  "name": "@starter/client-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./connection": {
+      "types": "./src/connection/index.ts",
+      "import": "./src/connection/index.ts"
+    },
+    "./rpc": {
+      "types": "./src/rpc/index.ts",
+      "import": "./src/rpc/index.ts"
+    },
+    "./environment": {
+      "types": "./src/environment/index.ts",
+      "import": "./src/environment/index.ts"
+    },
+    "./errors": {
+      "types": "./src/errors/index.ts",
+      "import": "./src/errors/index.ts"
+    },
+    "./platform": {
+      "types": "./src/platform/index.ts",
+      "import": "./src/platform/index.ts"
+    },
+    "./clock": {
+      "types": "./src/clock.ts",
+      "import": "./src/clock.ts"
+    },
+    "./state/runtime": {
+      "types": "./src/state/runtime.ts",
+      "import": "./src/state/runtime.ts"
+    },
+    "./state/session": {
+      "types": "./src/state/session.ts",
+      "import": "./src/state/session.ts"
+    },
+    "./state/auth": {
+      "types": "./src/state/auth.ts",
+      "import": "./src/state/auth.ts"
+    },
+    "./state/notes": {
+      "types": "./src/state/notes.ts",
+      "import": "./src/state/notes.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@starter/contracts": "workspace:*",
+    "@starter/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vitest": "catalog:"
+  }
+}

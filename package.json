@@ -15,7 +15,7 @@
     "typecheck": "turbo run typecheck",
     "tc": "turbo run typecheck",
     "test": "turbo run test",
-    "lint": "oxlint --report-unused-disable-directives",
+    "lint": "oxlint --disable-nested-config --report-unused-disable-directives",
     "fmt": "oxfmt --write",
     "fmt:check": "oxfmt --check",
     "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
