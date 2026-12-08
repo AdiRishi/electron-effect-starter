@@ -462,6 +462,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     for (const key of [
       "CSC_LINK",
       "CSC_KEY_PASSWORD",
+      "WIN_CSC_LINK",
+      "WIN_CSC_KEY_PASSWORD",
       "APPLE_API_KEY",
       "APPLE_API_KEY_ID",
       "APPLE_API_ISSUER",
@@ -605,7 +607,9 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
   signed: Flag.Boolean("signed").pipe(
-    Flag.withDescription("Let electron-builder sign with CSC_LINK and notarize with APPLE_API_*."),
+    Flag.withDescription(
+      "Let electron-builder sign with CSC_LINK or WIN_CSC_LINK and notarize with APPLE_API_*.",
+    ),
     Flag.optional,
   ),
   mockUpdates: Flag.Boolean("mock-updates").pipe(
