@@ -121,6 +121,13 @@ const make = Effect.gen(function* () {
       environmentEndpointUrl(target.httpBaseUrl, WS_TICKET_PATH),
       DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
       client.auth.wsTicket({ headers: bearerHeaders(bearerToken) }),
+    ).pipe(
+      // Desktop uses a bearer token across the custom-scheme origin, where the server sends
+      // wildcard CORS; omitting cookies avoids a credentialed CORS rejection.
+      Effect.provideService(FetchHttpClient.RequestInit, {
+        cache: "no-store",
+        credentials: bearerToken === null ? "include" : "omit",
+      }),
     );
   });
 
@@ -133,7 +140,13 @@ const make = Effect.gen(function* () {
 
       const descriptor = yield* fetchEnvironmentDescriptor({
         httpBaseUrl: target.httpBaseUrl,
-      }).pipe(Effect.mapError(mapError));
+      }).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          cache: "no-store",
+          credentials: "omit",
+        }),
+        Effect.mapError(mapError),
+      );
       if (descriptor.environmentId !== target.environmentId) {
         return yield* environmentMismatchError({
           expected: target.environmentId,
@@ -179,12 +192,6 @@ const make = Effect.gen(function* () {
         descriptor,
       } satisfies PreparedConnection;
     },
-    // A cached response would answer for a host that is gone, and the browser
-    // path authenticates with the session cookie.
-    Effect.provideService(FetchHttpClient.RequestInit, {
-      cache: "no-store",
-      credentials: "include",
-    }),
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
 

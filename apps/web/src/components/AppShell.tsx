@@ -12,7 +12,7 @@ import { ConnectionStatusBadge } from "./ConnectionStatusBadge.tsx";
 import { NEW_NOTE_INPUT } from "./NotesWorkspace.tsx";
 import { UpdateBanner } from "./UpdateBanner.tsx";
 
-const NAV_LINK_CLASS = "border-transparent data-[status=active]:bg-muted";
+const NAV_LINK_CLASS = "border-transparent no-underline data-[status=active]:bg-muted";
 
 function DesktopMenuActions(props: { readonly client: ClientEnvironment }) {
   const navigate = useNavigate();
