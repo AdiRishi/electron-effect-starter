@@ -1,0 +1,61 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+
+/* Contrast, measured in both schemes: text 5.4:1 or more, control edges 3.1:1 or more, focus ring 5.9:1 or more. */
+:root {
+  --ui-background: light-dark(oklch(1 0 0), oklch(0.17 0 0));
+  --ui-foreground: light-dark(oklch(0.21 0 0), oklch(0.96 0 0));
+  --ui-muted: light-dark(oklch(0.965 0 0), oklch(0.235 0 0));
+  --ui-muted-foreground: light-dark(oklch(0.5 0 0), oklch(0.74 0 0));
+  --ui-border: light-dark(oklch(0.91 0 0), oklch(0.29 0 0));
+  --ui-input: light-dark(oklch(0.62 0 0), oklch(0.5 0 0));
+  --ui-primary: light-dark(oklch(0.25 0 0), oklch(0.93 0 0));
+  --ui-primary-foreground: light-dark(oklch(0.99 0 0), oklch(0.2 0 0));
+  --ui-destructive: light-dark(oklch(0.52 0.2 27), oklch(0.7 0.17 24));
+  --ui-ring: light-dark(oklch(0.48 0 0), oklch(0.72 0 0));
+  --ui-ring-border: var(--ui-ring);
+  --ui-radius: 0.375rem;
+}
+
+[data-color-scheme="dark"] {
+  color-scheme: dark;
+}
+
+[data-color-scheme="light"] {
+  color-scheme: light;
+}
+
+:where([data-slot]):focus-visible {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+
+@theme inline {
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-border: var(--ui-border);
+  --color-destructive: var(--ui-destructive);
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ui-background);
+    color: var(--ui-foreground);
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-font-size);
+    line-height: var(--ui-line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+}

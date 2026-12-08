@@ -9,12 +9,12 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 
 export const APP_DISPLAY_NAME = "Electron Effect Starter";
-const APP_USER_MODEL_ID = "dev.electron-effect-starter.app";
+const APP_USER_MODEL_ID = "com.example.electron-effect-starter";
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
   isDevelopment
-    ? "dev.electron-effect-starter.Development.desktop"
-    : "dev.electron-effect-starter.desktop";
+    ? "com.example.electron-effect-starter.Development.desktop"
+    : "com.example.electron-effect-starter.desktop";
 
 export const resolveDisplayName = (isDevelopment: boolean): string =>
   isDevelopment ? `${APP_DISPLAY_NAME} (Dev)` : APP_DISPLAY_NAME;

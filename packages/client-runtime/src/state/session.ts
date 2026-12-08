@@ -1,4 +1,8 @@
-import type { AuthBootstrapInput, AuthCreatePairingLinkInput } from "@starter/contracts";
+import type {
+  AuthBootstrapInput,
+  AuthCreatePairingLinkInput,
+  AuthSessionId,
+} from "@starter/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -70,5 +74,19 @@ export const createPairingLink = Effect.fn("AuthSession.createPairingLink")(func
     environmentEndpointUrl(httpBaseUrl, "/api/auth/pairing-links"),
     DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
     client.auth.createPairingLink({ headers, payload: input }),
+  );
+}, withCookies);
+
+/** Needs the `auth:manage` scope. */
+export const revokeAuthSession = Effect.fn("AuthSession.revokeSession")(function* (
+  httpBaseUrl: string,
+  sessionId: AuthSessionId,
+) {
+  const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
+  const headers = yield* currentBearerHeaders;
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(httpBaseUrl, "/api/auth/sessions/revoke"),
+    DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
+    client.auth.revokeSession({ headers, payload: { sessionId } }),
   );
 }, withCookies);

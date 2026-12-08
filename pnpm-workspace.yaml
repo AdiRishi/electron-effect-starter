@@ -40,6 +40,7 @@ catalog:
   lucide-react: 1.89.0
   oxfmt: 0.82.0
   oxlint: 1.97.0
+  oxc-transform-react: 0.156.0
   playwright: 1.64.1
   react: 19.3.0
   react-dom: 19.3.0
@@ -88,7 +89,11 @@ peerDependencyRules:
     vitest: "*"
 
 permissions:
+  "@tanstack/react-router":
+    skills: false
   "@tanstack/router-plugin":
+    skills: false
+  "@ui-sdk/core":
     skills: false
   tsdown:
     skills: false
@@ -104,3 +109,4 @@ minimumReleaseAgeExclude:
   - rolldown-plugin-dts@0.30.5
   - tsdown@0.23.9
   - yuku@0.30.1
+  - lucide-react@1.89.0
