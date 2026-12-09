@@ -14,7 +14,9 @@ import {
   DeleteNoteInput,
   Note,
   NoteNotFoundError,
+  NotesStreamDeletedEvent,
   NotesStreamEvent,
+  NotesStreamUpsertedEvent,
   UpdateNoteInput,
 } from "./notes.ts";
 import { ServerConfigStreamEvent } from "./server.ts";
@@ -62,18 +64,19 @@ const WsNotesListRpc = Rpc.make(WS_METHODS.notesList, {
 
 const WsNotesCreateRpc = Rpc.make(WS_METHODS.notesCreate, {
   payload: CreateNoteInput,
-  success: Note,
+  success: NotesStreamUpsertedEvent,
   error: EnvironmentAuthorizationError,
 });
 
 const WsNotesUpdateRpc = Rpc.make(WS_METHODS.notesUpdate, {
   payload: UpdateNoteInput,
-  success: Note,
+  success: NotesStreamUpsertedEvent,
   error: Schema.Union([NoteNotFoundError, EnvironmentAuthorizationError]),
 });
 
 const WsNotesDeleteRpc = Rpc.make(WS_METHODS.notesDelete, {
   payload: DeleteNoteInput,
+  success: NotesStreamDeletedEvent,
   error: Schema.Union([NoteNotFoundError, EnvironmentAuthorizationError]),
 });
 

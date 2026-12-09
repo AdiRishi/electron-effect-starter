@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const STARTER_PROTOCOL_VERSION = 1;
+/** The WebSocket upgrade query parameter that carries the client's protocol version. */
+export const PROTOCOL_VERSION_QUERY_PARAM = "protocolVersion";
 
 export const EnvironmentPlatform = Schema.Struct({
   os: Schema.Literals(["darwin", "linux", "windows", "unknown"]),

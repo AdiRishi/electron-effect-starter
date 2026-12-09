@@ -14,13 +14,6 @@ export const AuthScopes = Schema.Array(AuthScope);
 export type AuthScopes = typeof AuthScopes.Type;
 export const ALL_AUTH_SCOPES: ReadonlyArray<AuthScope> = AuthScope.literals;
 
-export const ServerAuthPolicy = Schema.Literals([
-  "loopback-browser",
-  "desktop-managed-local",
-  "remote-reachable",
-]);
-export type ServerAuthPolicy = typeof ServerAuthPolicy.Type;
-
 export const AuthBootstrapMethod = Schema.Literals(["one-time-token", "desktop-bootstrap"]);
 export type AuthBootstrapMethod = typeof AuthBootstrapMethod.Type;
 
@@ -37,9 +30,6 @@ export type AuthSessionRole = typeof AuthSessionRole.Type;
 export const WS_TICKET_QUERY_PARAM = "wsTicket";
 
 export const ServerAuthDescriptor = Schema.Struct({
-  policy: ServerAuthPolicy,
-  bootstrapMethods: Schema.Array(AuthBootstrapMethod),
-  sessionMethods: Schema.Array(AuthSessionMethod),
   sessionCookieName: TrimmedNonEmptyString,
 });
 export type ServerAuthDescriptor = typeof ServerAuthDescriptor.Type;
@@ -59,6 +49,8 @@ export const AuthBootstrapInput = Schema.Struct({
   credential: TrimmedNonEmptyString,
   /** Clients that cannot hold the session cookie, such as the desktop renderer, ask for a bearer token. */
   sessionMethod: Schema.optionalKey(AuthSessionMethod),
+  /** Names the session in the server's client list unless the pairing link has a label. */
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthBootstrapInput = typeof AuthBootstrapInput.Type;
 
@@ -114,6 +106,16 @@ export const AuthPairingLinkResult = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
 });
 export type AuthPairingLinkResult = typeof AuthPairingLinkResult.Type;
+
+export const AuthRevokePairingLinkInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+});
+export type AuthRevokePairingLinkInput = typeof AuthRevokePairingLinkInput.Type;
+
+export const AuthPairingLinkRevokeResult = Schema.Struct({
+  revoked: Schema.Boolean,
+});
+export type AuthPairingLinkRevokeResult = typeof AuthPairingLinkRevokeResult.Type;
 
 export const AuthPairingLink = Schema.Struct({
   id: TrimmedNonEmptyString,
