@@ -5,10 +5,10 @@ Desktop and browser starter built on Effect 4, Electron 45, React 19, TypeScript
 ## Where code lives
 
 - `apps/desktop`: Electron main process, sandboxed preload, schema-checked IPC bridge, child server supervisor, window lifecycle, and auto-updater.
-- `apps/server`: Effect HTTP and WebSocket RPC server, auth and session store, worker-backed `node:sqlite` persistence, static asset serving, and single-owner state directory lock. `persistence/Migrations/002_notes.ts` creates the sample notes table, separate from the core schema in `001_init.ts`.
+- `apps/server`: Effect HTTP and WebSocket RPC server, auth and session store, worker-backed `node:sqlite` persistence, static asset serving, single-owner state directory lock, and trace setup with per-RPC spans in `observability/`. `persistence/Migrations/002_notes.ts` creates the sample notes table, separate from the core schema in `001_init.ts`.
 - `apps/web`: React 19 UI with React Compiler, Tailwind CSS 4, `@ui-sdk/react`, TanStack Router, and `@effect/atom-react`.
 - `packages/contracts`: Effect Schema wire contracts (RPC methods, HTTP API, auth, server config, desktop IPC and bootstrap, and the sample notes domain).
-- `packages/shared`: Subpath-only runtime utilities (`HostProcess`, `Net`, `nodeSqliteClient`, `logging`, `atomicWrite`, `devProxy`, bootstrap tokens, frame splitting, test setup helpers). No root barrel.
+- `packages/shared`: Subpath-only runtime utilities (`HostProcess`, `Net`, `nodeSqliteClient`, `logging`, `observability` trace file sink and tracer, `otelEnvironment`, `httpObservability`, `atomicWrite`, `devProxy`, bootstrap tokens, frame splitting, test setup helpers). No root barrel.
 - `packages/client-runtime`: Shared connection supervisor, WebSocket RPC session and client, auth handshake, and Effect atom factories. Subpath-only exports.
 - `tooling/oxlint-plugin`: Custom Oxlint rules for Effect, React Compiler, and deterministic tests.
 - `scripts`: Effect CLI scripts for dev orchestration, desktop artifact builds, release version alignment, update manifest merging, release smoke checks, mock updates, the one-time project rename, and syncing vendored reference repos. `linux-after-pack.ts` and `prepare-server-compile-cache.cjs` are electron-builder `afterPack` hooks, not CLI scripts.
