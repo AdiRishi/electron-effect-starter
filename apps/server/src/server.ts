@@ -104,7 +104,6 @@ const layerRoutes = Layer.mergeAll(
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
     Layer.provide(ServerHttp.layerApiBodyLimit),
   ),
-  ServerHttp.layerDesktopReadinessProofRoute,
   Ws.layer,
   ServerHttp.layerStaticAndDevRoute,
 ).pipe(

@@ -19,7 +19,6 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { vi } from "vitest";
 
@@ -35,11 +34,9 @@ const bootstrap = Schema.decodeSync(DesktopBackendBootstrap)({
   port: 3773,
   host: "127.0.0.1",
   desktopBootstrapSecret: "bootstrap-secret",
-  desktopReadinessSecret: "readiness-secret",
   controlFd: CONTROL_FD,
   stateDir: "/home/user/.electron-effect-starter/userdata",
 });
-const { controlFd: _controlFd, ...bootstrapWithoutControl } = bootstrap;
 const decodeBootstrapJson = Schema.decodeEffect(Schema.fromJsonString(DesktopBackendBootstrap));
 
 const baseConfig: DesktopBackendManager.DesktopBackendStartConfig = {
@@ -50,15 +47,14 @@ const baseConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   env: { ELECTRON_RUN_AS_NODE: "1" },
   httpBaseUrl: new URL("http://127.0.0.1:3773"),
   bootstrap,
-  readinessProbe: Effect.succeed({
-    path: "/.well-known/starter/desktop-readiness?challenge=abc",
-    accept: (body: string) => Effect.succeed(body === "proof-for-abc"),
-  }),
 };
 
 const readyLine = `${JSON.stringify({ type: "serverReady" })}\n`;
 
 const readyControlChannel = Stream.encodeText(Stream.make(readyLine));
+/** Announces readiness once `announce` completes. */
+const announcedControlChannel = (announce: Deferred.Deferred<void>) =>
+  Stream.fromEffect(Deferred.await(announce)).pipe(Stream.flatMap(() => readyControlChannel));
 
 /** A child whose output, control channel, and exit the test scripts. */
 const makeProcess = (input: {
@@ -104,23 +100,8 @@ const spawnCrashing = (spawns: Ref.Ref<number>) => () =>
     Effect.as(makeProcess({ exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)) })),
   );
 
-const layerHttpClient = (
-  respond: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<string>,
-) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      respond(request).pipe(
-        Effect.map((body) => HttpClientResponse.fromWeb(request, new Response(body))),
-      ),
-    ),
-  );
-
-const layerSilentHttpClient = layerHttpClient(() => Effect.never);
-
 const makeTestInstance = (input: {
   readonly spawn: ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"];
-  readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
   readonly config?: DesktopBackendManager.DesktopBackendStartConfig;
   readonly spec?: Omit<DesktopBackendManager.BackendInstanceSpec, "configResolve">;
   readonly backendOutputLog?: Partial<DesktopObservability.DesktopBackendOutputLog["Service"]>;
@@ -136,7 +117,6 @@ const makeTestInstance = (input: {
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(input.spawn),
         ),
-        input.httpClient ?? layerSilentHttpClient,
         Layer.succeed(DesktopObservability.DesktopBackendOutputLog, {
           beginSession: () => Effect.void,
           writeOutputChunk: () => Effect.void,
@@ -196,9 +176,7 @@ describe("DesktopBackendManager", () => {
         spawn: () =>
           spawnRunning({
             exit,
-            controlChannel: Stream.fromEffect(Deferred.await(announce)).pipe(
-              Stream.flatMap(() => Stream.encodeText(Stream.make(readyLine))),
-            ),
+            controlChannel: announcedControlChannel(announce),
           }),
         spec: {
           onReady: (url) => Effect.sync(() => void readyUrls.push(url.href)),
@@ -220,63 +198,6 @@ describe("DesktopBackendManager", () => {
       yield* instance.stop();
       const stopped = yield* instance.waitForReady(Duration.seconds(15)).pipe(Effect.flip);
       assert.strictEqual(stopped.reason, "stopped");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("with a control channel, ignores a listener that answers the readiness probe", () =>
-    Effect.gen(function* () {
-      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const announce = yield* Deferred.make<void>();
-      const instance = yield* makeTestInstance({
-        spawn: () =>
-          spawnRunning({
-            exit,
-            controlChannel: Stream.fromEffect(Deferred.await(announce)).pipe(
-              Stream.flatMap(() => Stream.encodeText(Stream.make(readyLine))),
-            ),
-          }),
-        httpClient: layerHttpClient(() => Effect.succeed("proof-for-abc")),
-      });
-
-      yield* instance.start;
-      yield* TestClock.adjust(Duration.seconds(30));
-      assert.isFalse((yield* instance.snapshot).ready);
-
-      yield* Deferred.succeed(announce, undefined);
-      yield* instance.waitForReady(Duration.seconds(1));
-      assert.isTrue((yield* instance.snapshot).ready);
-      yield* instance.stop();
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("without a control channel, is ready only once the listener proves this launch", () =>
-    Effect.gen(function* () {
-      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const answersAsLaunch = yield* Ref.make(false);
-      const probedUrls = new Set<string>();
-      const instance = yield* makeTestInstance({
-        config: { ...baseConfig, bootstrap: bootstrapWithoutControl },
-        spawn: () => spawnRunning({ exit }),
-        httpClient: layerHttpClient((request) =>
-          Effect.sync(() => void probedUrls.add(request.url)).pipe(
-            Effect.andThen(Ref.get(answersAsLaunch)),
-            Effect.map((asLaunch) => (asLaunch ? "proof-for-abc" : "{}")),
-          ),
-        ),
-      });
-
-      yield* instance.start;
-      yield* TestClock.adjust(Duration.seconds(5));
-      assert.isFalse((yield* instance.snapshot).ready);
-      assert.deepStrictEqual(
-        [...probedUrls],
-        ["http://127.0.0.1:3773/.well-known/starter/desktop-readiness?challenge=abc"],
-      );
-
-      yield* Ref.set(answersAsLaunch, true);
-      yield* TestClock.adjust(Duration.seconds(1));
-      assert.isTrue((yield* instance.snapshot).ready);
-      yield* instance.stop();
     }).pipe(Effect.scoped),
   );
 
@@ -482,11 +403,7 @@ describe("DesktopBackendManager", () => {
       const runFiber = yield* DesktopBackendManager.runBackendProcess({
         ...baseConfig,
         onExitObserved: () => Deferred.succeed(exitObserved, void 0).pipe(Effect.asVoid),
-      }).pipe(
-        Effect.provide(Layer.mergeAll(layerSpawner, layerSilentHttpClient)),
-        Effect.scoped,
-        Effect.forkChild,
-      );
+      }).pipe(Effect.provide(layerSpawner), Effect.scoped, Effect.forkChild);
 
       yield* Deferred.await(exitObserved);
       assert.isUndefined(runFiber.pollUnsafe());
@@ -638,35 +555,22 @@ describe("DesktopBackendManager", () => {
       const startupFailures = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
       const outputProcessed = yield* Queue.unbounded<void>();
       const startInstance = (
-        status: Ref.Ref<number>,
+        announce: Deferred.Deferred<void>,
         onReady?: Effect.Effect<void>,
         stdout: string | Stream.Stream<Uint8Array> = "",
       ) =>
         makeTestInstance({
-          config: { ...baseConfig, bootstrap: bootstrapWithoutControl },
           spawn: () =>
             Effect.succeed(
               makeProcess({
                 exitCode: Effect.never,
+                controlChannel: announcedControlChannel(announce),
                 stdout:
                   typeof stdout === "string"
                     ? Stream.make(new TextEncoder().encode(stdout))
                     : stdout,
               }),
             ),
-          httpClient: Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Ref.get(status).pipe(
-                Effect.map((code) =>
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("proof-for-abc", { status: code }),
-                  ),
-                ),
-              ),
-            ),
-          ),
           backendOutputLog: {
             writeOutputChunk: () => Queue.offer(outputProcessed, undefined).pipe(Effect.asVoid),
             persistFailureSnapshot: ({ details }) =>
@@ -679,17 +583,16 @@ describe("DesktopBackendManager", () => {
           },
         }).pipe(Effect.tap((instance) => instance.start));
 
-      const slowStatus = yield* Ref.make(503);
+      const slowAnnounce = yield* Deferred.make<void>();
       const ready = yield* Deferred.make<void>();
-      yield* startInstance(slowStatus, Deferred.succeed(ready, undefined).pipe(Effect.asVoid));
+      yield* startInstance(slowAnnounce, Deferred.succeed(ready, undefined).pipe(Effect.asVoid));
       yield* Queue.take(outputProcessed);
       yield* TestClock.adjust(Duration.seconds(66));
-      yield* Ref.set(slowStatus, 200);
-      yield* TestClock.adjust(Duration.millis(100));
+      yield* Deferred.succeed(slowAnnounce, undefined);
       yield* Deferred.await(ready);
       assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
 
-      const migratingStatus = yield* Ref.make(503);
+      const migratingAnnounce = yield* Deferred.make<void>();
       const migrated = yield* Deferred.make<void>();
       const output = yield* Queue.unbounded<Uint8Array>();
       const writeOutput = (text: string) =>
@@ -697,7 +600,7 @@ describe("DesktopBackendManager", () => {
           Effect.andThen(Queue.take(outputProcessed)),
         );
       yield* startInstance(
-        migratingStatus,
+        migratingAnnounce,
         Deferred.succeed(migrated, undefined).pipe(Effect.asVoid),
         Stream.fromQueue(output),
       );
@@ -720,12 +623,11 @@ describe("DesktopBackendManager", () => {
       yield* writeOutput(noise);
       yield* TestClock.adjust(Duration.minutes(3));
       assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
-      yield* Ref.set(migratingStatus, 200);
-      yield* TestClock.adjust(Duration.millis(100));
+      yield* Deferred.succeed(migratingAnnounce, undefined);
       yield* Deferred.await(migrated);
 
       yield* startInstance(
-        yield* Ref.make(503),
+        yield* Deferred.make<void>(),
         undefined,
         `${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`,
       );

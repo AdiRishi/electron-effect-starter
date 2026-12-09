@@ -57,12 +57,11 @@ Every IPC method is declared with `makeIpcMethod` in `apps/desktop/src/ipc/metho
 
 ### Main process to server: the bootstrap envelope
 
-The envelope is one JSON line, `DesktopBackendBootstrap` in `packages/contracts/src/desktopBootstrap.ts`. It carries the port, host, state directory, control descriptor number, the dev URL in development, and two secrets:
+The envelope is one JSON line, `DesktopBackendBootstrap` in `packages/contracts/src/desktopBootstrap.ts`. It carries the port, host, state directory, control descriptor number, the dev URL in development, and `desktopBootstrapSecret`. The secret derives the rotating bootstrap tokens the desktop app signs in with.
 
-- `desktopBootstrapSecret` derives the rotating bootstrap tokens the desktop app signs in with.
-- `desktopReadinessSecret` lets a server without a control descriptor prove that it belongs to this launch. The server answers a challenge on `/.well-known/starter/desktop-readiness` with an HMAC.
+The server writes `{"type":"serverReady"}` to the control descriptor once it is listening. Only the process this launch spawned holds that pipe, so another listener on the same port cannot pass for the server.
 
-The secrets never appear in arguments or environment variables. The main process clears `STARTER_PORT`, `STARTER_MODE`, `STARTER_NO_BROWSER` and `STARTER_HOST` from the child's environment, so the envelope is the only source of those settings.
+The secret never appears in arguments or environment variables. The main process clears `STARTER_PORT`, `STARTER_MODE`, `STARTER_NO_BROWSER` and `STARTER_HOST` from the child's environment, so the envelope is the only source of those settings.
 
 ### The rotating bootstrap token
 

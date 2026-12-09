@@ -1,10 +1,4 @@
 import { isDevProxiedPath } from "@starter/shared/devProxy";
-import {
-  DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
-  DESKTOP_READINESS_CHALLENGE_PARAM,
-  DESKTOP_READINESS_PROOF_PATH,
-  desktopReadinessProof,
-} from "@starter/shared/desktopReadinessProof";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -101,31 +95,6 @@ export const layerBrowserApiCors = Layer.unwrap(
       },
       { global: true },
     );
-  }),
-);
-
-// Answers only for a launch that was handed a readiness secret, so the desktop app can tell the
-// backend it started from any other listener at the same address.
-export const layerDesktopReadinessProofRoute = HttpRouter.add(
-  "GET",
-  DESKTOP_READINESS_PROOF_PATH,
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const secret = config.desktopReadinessSecret;
-    const challenge = Option.getOrUndefined(requestUrl(request))?.searchParams.get(
-      DESKTOP_READINESS_CHALLENGE_PARAM,
-    );
-    if (
-      secret === undefined ||
-      !challenge ||
-      challenge.length > DESKTOP_READINESS_CHALLENGE_MAX_LENGTH
-    ) {
-      return HttpServerResponse.empty({ status: 404 });
-    }
-    return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge), {
-      headers: { "cache-control": "no-store" },
-    });
   }),
 );
 

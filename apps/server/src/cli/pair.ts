@@ -84,7 +84,6 @@ export const pairCommand = Command.make("pair", {
         noBrowser: true,
         startupPresentation: "headless",
         desktopBootstrapSecret: undefined,
-        desktopReadinessSecret: undefined,
         controlFd: undefined,
         logWebSocketEvents: false,
       });

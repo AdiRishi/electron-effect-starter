@@ -20,9 +20,8 @@ export const DesktopBackendBootstrap = Schema.Struct({
   host: Schema.String,
   // Derives the rotating bootstrap tokens the desktop app authenticates with.
   desktopBootstrapSecret: BootstrapCredential,
-  // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready.
-  desktopReadinessSecret: BootstrapCredential,
-  controlFd: Schema.optionalKey(PositiveInt),
+  // The server writes `serverReady` to this descriptor once it is listening.
+  controlFd: PositiveInt,
   stateDir: TrimmedNonEmptyString,
   // Dev is single-origin: browsers must pair through this URL.
   devUrl: Schema.optionalKey(Schema.String),

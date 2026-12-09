@@ -39,7 +39,7 @@ const makeDesktopBootstrap = (
   stateDir: "/tmp/starter-bootstrap-home",
   host: "127.0.0.1",
   desktopBootstrapSecret: "desktop-bootstrap-secret",
-  desktopReadinessSecret: "desktop-readiness-secret",
+  controlFd: 4,
   ...overrides,
 });
 
@@ -275,8 +275,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         noBrowser: true,
         startupPresentation: "browser",
         desktopBootstrapSecret: "desktop-bootstrap-secret",
-        desktopReadinessSecret: "desktop-readiness-secret",
-        controlFd: undefined,
+        controlFd: 4,
         logWebSocketEvents: true,
       });
     }),
@@ -312,7 +311,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         noBrowser: true,
         startupPresentation: "headless",
         desktopBootstrapSecret: undefined,
-        desktopReadinessSecret: undefined,
         controlFd: undefined,
         logWebSocketEvents: false,
       });

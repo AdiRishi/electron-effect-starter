@@ -8,7 +8,6 @@ import {
   isRunningDatabaseMigrations,
 } from "@starter/shared/databaseMigrationLog";
 import * as HostProcess from "@starter/shared/HostProcess";
-import { waitForHttpReady as waitForHttpReadyShared } from "@starter/shared/httpReadiness";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +25,6 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -43,8 +41,6 @@ const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
 /** Large state databases can take over a minute to become ready. */
 export const BACKEND_READINESS_TIMEOUT = Duration.minutes(3);
-const DEFAULT_BACKEND_READINESS_INTERVAL = Duration.millis(100);
-const DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT = Duration.seconds(1);
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
@@ -63,18 +59,10 @@ interface BackendProcessContext {
   readonly httpBaseUrl: URL;
 }
 
-/** One readiness request and the test its answer must pass to count as this launch's backend. */
-interface BackendReadinessProbe {
-  readonly path: string;
-  readonly accept: (body: string) => Effect.Effect<boolean>;
-}
-
 export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly args: ReadonlyArray<string>;
   readonly env: Record<string, string | undefined>;
   readonly bootstrap: DesktopBackendBootstrap;
-  /** Each evaluation yields a fresh challenge that only this launch's backend can answer. */
-  readonly readinessProbe: Effect.Effect<BackendReadinessProbe>;
 }
 
 /** Written by the server as JSON lines on `bootstrap.controlFd`. */
@@ -314,32 +302,6 @@ const closeRun = (
   );
 };
 
-const waitForHttpReady = Effect.fnUntraced(function* (
-  options: BackendProcessContext & {
-    readonly timeout: Duration.Duration;
-    readonly readinessProbe: Effect.Effect<BackendReadinessProbe>;
-  },
-): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
-  const probe = yield* options.readinessProbe;
-  return yield* waitForHttpReadyShared({
-    baseUrl: options.httpBaseUrl.href,
-    path: probe.path,
-    accept: probe.accept,
-    timeoutMs: Duration.toMillis(options.timeout),
-    intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
-    probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
-    makeError: ({ cause }) =>
-      new BackendReadinessTimeoutError({
-        executablePath: options.executablePath,
-        entryPath: options.entryPath,
-        cwd: options.cwd,
-        httpBaseUrl: options.httpBaseUrl,
-        timeoutMs: Duration.toMillis(options.timeout),
-        cause,
-      }),
-  });
-});
-
 const encodeBootstrapJson = Schema.encodeEffect(Schema.fromJsonString(DesktopBackendBootstrap));
 const decodeControlLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopBackendControlMessage),
@@ -350,7 +312,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
 ): Effect.fn.Return<
   BackendProcessExit,
   BackendProcessError,
-  ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const context: BackendProcessContext = {
     executablePath: options.executablePath,
@@ -367,9 +329,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const additionalFds: Record<`fd${number}`, ChildProcess.AdditionalFdConfig> = {
     fd3: { type: "input", stream: Stream.encodeText(Stream.make(`${bootstrapJson}\n`)) },
   };
-  if (controlFd !== undefined) {
-    additionalFds[`fd${controlFd}`] = { type: "output" };
-  }
+  additionalFds[`fd${controlFd}`] = { type: "output" };
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
     env: options.env,
@@ -393,31 +353,29 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const serverReady = yield* Deferred.make<void>();
 
   yield* options.onStarted?.(pid) ?? Effect.void;
-  if (controlFd !== undefined) {
-    yield* handle.getOutputFd(controlFd).pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.filter((line) => line.trim().length > 0),
-      Stream.runForEach((line) =>
-        decodeControlLine(line).pipe(
-          Effect.andThen(Deferred.succeed(serverReady, undefined)),
-          Effect.catchCause((cause) =>
-            logBackendProcessWarning("ignored invalid backend control message", {
-              fd: controlFd,
-              cause: Cause.pretty(cause),
-            }),
-          ),
+  yield* handle.getOutputFd(controlFd).pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.filter((line) => line.trim().length > 0),
+    Stream.runForEach((line) =>
+      decodeControlLine(line).pipe(
+        Effect.andThen(Deferred.succeed(serverReady, undefined)),
+        Effect.catchCause((cause) =>
+          logBackendProcessWarning("ignored invalid backend control message", {
+            fd: controlFd,
+            cause: Cause.pretty(cause),
+          }),
         ),
       ),
-      Effect.catchCause((cause) =>
-        logBackendProcessWarning("backend control stream stopped", {
-          fd: controlFd,
-          cause: Cause.pretty(cause),
-        }),
-      ),
-      Effect.forkScoped,
-    );
-  }
+    ),
+    Effect.catchCause((cause) =>
+      logBackendProcessWarning("backend control stream stopped", {
+        fd: controlFd,
+        cause: Cause.pretty(cause),
+      }),
+    ),
+    Effect.forkScoped,
+  );
 
   const drainOutput = (streamName: BackendProcessOutputStream) =>
     (streamName === "stdout" ? handle.stdout : handle.stderr).pipe(
@@ -434,28 +392,21 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const outputFibers = [yield* drainOutput("stdout"), yield* drainOutput("stderr")];
 
   const readinessTimeout = options.readinessTimeout ?? BACKEND_READINESS_TIMEOUT;
-  // A backend with a control channel reports readiness there once its listener is up. Without
-  // one, the HMAC probe proves the listener belongs to this launch.
-  const awaitReady =
-    controlFd === undefined
-      ? waitForHttpReady({
-          ...context,
-          timeout: readinessTimeout,
-          readinessProbe: options.readinessProbe,
-        })
-      : Deferred.await(serverReady).pipe(
-          Effect.timeoutOrElse({
-            duration: readinessTimeout,
-            orElse: () =>
-              Effect.fail(
-                new BackendReadinessTimeoutError({
-                  ...context,
-                  timeoutMs: Duration.toMillis(readinessTimeout),
-                  cause: "The backend did not signal readiness on its control channel.",
-                }),
-              ),
+  // The backend reports readiness on its control channel once its listener is up. Only the
+  // process this launch spawned holds that pipe.
+  const awaitReady = Deferred.await(serverReady).pipe(
+    Effect.timeoutOrElse({
+      duration: readinessTimeout,
+      orElse: () =>
+        Effect.fail(
+          new BackendReadinessTimeoutError({
+            ...context,
+            timeoutMs: Duration.toMillis(readinessTimeout),
+            cause: "The backend did not signal readiness on its control channel.",
           }),
-        );
+        ),
+    }),
+  );
   const probeReadiness = awaitReady.pipe(
     Effect.andThen(options.onReady?.(pid) ?? Effect.void),
     Effect.as(true),
@@ -504,7 +455,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   never,
   | FileSystem.FileSystem
   | ChildProcessSpawner.ChildProcessSpawner
-  | HttpClient.HttpClient
   | DesktopObservability.DesktopBackendOutputLog
   | Scope.Scope
 > {
@@ -512,7 +462,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const backendOutputLog = yield* DesktopObservability.DesktopBackendOutputLog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const httpClient = yield* HttpClient.HttpClient;
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
@@ -728,7 +677,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             ),
         }).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
           Scope.provide(runScope),
           Effect.matchEffect({
             onFailure: (error) => finalizeRun(error.message),
