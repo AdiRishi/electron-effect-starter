@@ -28,6 +28,18 @@ async function emulateOsColorScheme(scheme: "light" | "dark") {
 
 const sampleColor = (element: Element) => getComputedStyle(element).color;
 
+async function runThemeBootScript() {
+  const script = document.createElement("script");
+  script.src = "/theme-boot.js";
+  const loaded = new Promise((resolve, reject) => {
+    script.addEventListener("load", resolve);
+    script.addEventListener("error", reject);
+  });
+  document.head.append(script);
+  await loaded;
+  script.remove();
+}
+
 describe("theme preference in a browser", () => {
   it("applies the choice to the document and restores it on the next load", () => {
     const registry = makeRegistry();
@@ -44,6 +56,18 @@ describe("theme preference in a browser", () => {
     expect(document.documentElement.dataset.colorScheme).toBeUndefined();
     expect(makeRegistry().get(themePreferenceAtom)).toBe("system");
   });
+
+  it.each<"light" | "dark">(["light", "dark"])(
+    "themes the first paint with a saved %s choice",
+    async (preference) => {
+      makeRegistry().set(themePreferenceAtom, preference);
+      delete document.documentElement.dataset.colorScheme;
+
+      await runThemeBootScript();
+
+      expect(document.documentElement.dataset.colorScheme).toBe(preference);
+    },
+  );
 
   it.each<[os: "light" | "dark", preference: ThemePreference, expected: string]>([
     ["light", "dark", DARK_COLOR],
@@ -64,14 +88,16 @@ describe("theme preference in a browser", () => {
 
 describe("theme preference in the desktop app", () => {
   it("restores the previous theme when the main process cannot save the new one", async () => {
+    const saved = Promise.resolve<ThemePreference>("light");
     using _bridge = new FakeDesktopBridge({
-      getTheme: async () => "light",
+      getTheme: () => saved,
       setTheme: () => Promise.reject(new Error("The main process is not answering.")),
     });
     onTestFinished(() => toast.dismiss());
     const registry = makeRegistry();
     registry.mount(themePreferenceAtom);
-    await expect.poll(() => registry.get(themePreferenceAtom)).toBe("light");
+    await saved;
+    expect(registry.get(themePreferenceAtom)).toBe("light");
 
     registry.set(themePreferenceAtom, "dark");
     expect(document.documentElement.dataset.colorScheme).toBe("dark");
@@ -85,10 +111,13 @@ describe("theme preference in the desktop app", () => {
   });
 
   it("follows the OS when the main process cannot report the saved theme", async () => {
-    using _bridge = new FakeDesktopBridge({
-      getTheme: () => Promise.reject(new Error("The main process is not answering.")),
-    });
+    const saved = Promise.withResolvers<ThemePreference>();
+    using _bridge = new FakeDesktopBridge({ getTheme: () => saved.promise });
     const registry = makeRegistry();
+    registry.mount(themePreferenceAtom);
+
+    saved.reject(new Error("The main process is not answering."));
+    await saved.promise.catch(() => undefined);
 
     expect(registry.get(themePreferenceAtom)).toBe("system");
     expect(document.documentElement.dataset.colorScheme).toBeUndefined();

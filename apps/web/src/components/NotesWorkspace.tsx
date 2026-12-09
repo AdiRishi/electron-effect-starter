@@ -5,14 +5,27 @@ import type {
   NoteId,
   UpdateNoteInput,
 } from "@starter/contracts";
+import { useBlocker } from "@tanstack/react-router";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  type AlertDialogController,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  createAlertDialogController,
+} from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldError, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Listbox, ListboxItem } from "@ui-sdk/react/listbox";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Textarea } from "@ui-sdk/react/textarea";
+import { toast } from "@ui-sdk/react/toast";
 import { PinIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../errorMessage.ts";
 import { NEW_NOTE_INPUT } from "../notes/newNote.ts";
@@ -24,7 +37,7 @@ const updatedAtFormat = new Intl.DateTimeFormat(undefined, {
 });
 
 export interface NotesWorkspaceProps {
-  /** Null until the first snapshot arrives. */
+  /** Null until the first snapshot arrives. A write's result is in it once the write resolves. */
   readonly notes: ReadonlyArray<Note> | null;
   readonly selectedNoteId: NoteId | null;
   readonly onSelectNote: (id: NoteId | null) => void;
@@ -48,13 +61,34 @@ function matchesQuery(note: Note, query: string): boolean {
 }
 
 export function NotesWorkspace(props: NotesWorkspaceProps) {
+  const { notes, selectedNoteId, onSelectNote } = props;
   const [query, setQuery] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
+  const [deleteDialog] = useState(() => createAlertDialogController<Note>());
+  const deleting = useRef(new Set<NoteId>());
+  const shownNote = useRef<Note | null>(null);
+  const noteOptions = useRef(new Map<NoteId, HTMLElement>());
+  const newNoteButton = useRef<HTMLButtonElement>(null);
+  // Read before the delete, since the note leaves the list before the delete resolves.
+  const neighbourOfDeleted = useRef<NoteId | null>(null);
+
   const visibleNotes =
-    props.notes === null
-      ? []
-      : props.notes.filter((note) => matchesQuery(note, query)).toSorted(compareNotes);
-  const selectedNote = props.notes?.find((note) => note.id === props.selectedNoteId) ?? null;
+    notes === null ? [] : notes.filter((note) => matchesQuery(note, query)).toSorted(compareNotes);
+  const selectedNote = notes?.find((note) => note.id === selectedNoteId) ?? null;
+
+  // oxlint-disable-next-line starter/no-unreasoned-state-sync -- moves the router off a note another window deleted, and tells the person.
+  useEffect(() => {
+    if (selectedNote !== null) {
+      shownNote.current = selectedNote;
+      return;
+    }
+    if (notes === null || selectedNoteId === null || deleting.current.has(selectedNoteId)) return;
+    const shown = shownNote.current;
+    onSelectNote(null);
+    toast.info(
+      shown?.id === selectedNoteId ? `"${shown.title}" was deleted.` : "That note was deleted.",
+    );
+  }, [notes, selectedNote, selectedNoteId, onSelectNote]);
 
   const createNote = async () => {
     const created = await props.onCreateNote(NEW_NOTE_INPUT).then(
@@ -64,13 +98,26 @@ export function NotesWorkspace(props: NotesWorkspaceProps) {
     setCreateError(created.error);
     if (created.note !== null) {
       setQuery("");
-      props.onSelectNote(created.note.id);
+      onSelectNote(created.note.id);
     }
   };
 
-  const deleteNote = async (input: DeleteNoteInput) => {
-    await props.onDeleteNote(input);
-    props.onSelectNote(null);
+  const deleteNote = async (note: Note) => {
+    const index = visibleNotes.findIndex((candidate) => candidate.id === note.id);
+    neighbourOfDeleted.current = (visibleNotes[index + 1] ?? visibleNotes[index - 1])?.id ?? null;
+    deleting.current.add(note.id);
+    await props.onDeleteNote({ id: note.id }).catch((cause: unknown) => {
+      deleting.current.delete(note.id);
+      throw cause;
+    });
+    onSelectNote(null);
+  };
+
+  const focusAfterDelete = () => {
+    const neighbour = neighbourOfDeleted.current;
+    return (
+      (neighbour === null ? undefined : noteOptions.current.get(neighbour)) ?? newNoteButton.current
+    );
   };
 
   return (
@@ -86,7 +133,7 @@ export function NotesWorkspace(props: NotesWorkspaceProps) {
             onValueChange={setQuery}
           />
         </Field>
-        <Button data-variant="solid" onClick={createNote}>
+        <Button ref={newNoteButton} data-variant="solid" onClick={createNote}>
           New note
         </Button>
         {createError !== null && (
@@ -94,25 +141,32 @@ export function NotesWorkspace(props: NotesWorkspaceProps) {
             {createError}
           </p>
         )}
-        {props.notes === null ? (
+        {notes === null ? (
           <p role="status" className="m-0 text-muted-foreground">
             Loading notes...
           </p>
         ) : visibleNotes.length === 0 ? (
           <p className="m-0 text-muted-foreground">
-            {props.notes.length === 0 ? "No notes yet." : `No notes match "${query.trim()}".`}
+            {notes.length === 0 ? "No notes yet." : `No notes match "${query.trim()}".`}
           </p>
         ) : (
           <Listbox
             aria-label="All notes"
             activation="manual"
             className="min-h-0 w-full flex-1 overflow-y-auto"
-            value={props.selectedNoteId}
-            onValueChange={props.onSelectNote}
+            value={selectedNoteId}
+            onValueChange={onSelectNote}
           >
             {visibleNotes.map((note) => (
               <ListboxItem
                 key={note.id}
+                ref={(element) => {
+                  if (element === null) return;
+                  noteOptions.current.set(note.id, element);
+                  return () => {
+                    noteOptions.current.delete(note.id);
+                  };
+                }}
                 value={note.id}
                 className="data-selected:bg-muted data-selected:font-semibold"
               >
@@ -137,11 +191,23 @@ export function NotesWorkspace(props: NotesWorkspaceProps) {
           <NoteEditor
             key={selectedNote.id}
             note={selectedNote}
+            deleteDialog={deleteDialog}
+            deletingRef={deleting}
             onUpdateNote={props.onUpdateNote}
-            onDeleteNote={deleteNote}
           />
         )}
       </section>
+      <ConfirmActionDialog
+        controller={deleteDialog}
+        subject={selectedNote}
+        title={(note) => `Delete "${note.title}"?`}
+        description="The note disappears from every connected window. You can't undo this."
+        confirmLabel="Delete forever"
+        agentConfirm={() => "Deletes this note permanently."}
+        pendingAnnouncement="Deleting note"
+        onConfirm={deleteNote}
+        focusAfterConfirm={focusAfterDelete}
+      />
     </div>
   );
 }
@@ -162,21 +228,42 @@ function draftChanges(note: Note, draft: NoteDraft): Omit<UpdateNoteInput, "id">
   };
 }
 
+/** Keeps only the fields the person changed again while the save was in flight. */
+function draftAfterSave(current: NoteDraft, submitted: NoteDraft): NoteDraft {
+  const { title, body, pinned } = current;
+  return {
+    ...(title !== undefined && title !== submitted.title ? { title } : {}),
+    ...(body !== undefined && body !== submitted.body ? { body } : {}),
+    ...(pinned !== undefined && pinned !== submitted.pinned ? { pinned } : {}),
+  };
+}
+
 function NoteEditor(props: {
   readonly note: Note;
+  readonly deleteDialog: AlertDialogController<Note>;
+  /** A confirmed delete discards the draft, so leaving the deleted note asks nothing. */
+  readonly deletingRef: RefObject<ReadonlySet<NoteId>>;
   readonly onUpdateNote: (input: UpdateNoteInput) => Promise<Note>;
-  readonly onDeleteNote: (input: DeleteNoteInput) => Promise<void>;
 }) {
-  const { note } = props;
+  const { note, deletingRef } = props;
   const [draft, setDraft] = useState<NoteDraft>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const changes = draftChanges(note, draft);
-  const dirty = Object.keys(changes).length > 0;
+  const unsaved = Object.keys(changes).length > 0;
+
+  const leave = useBlocker({
+    shouldBlockFn: () => !deletingRef.current.has(note.id),
+    disabled: !unsaved,
+    // Electron cancels a window close without asking when unload is blocked.
+    enableBeforeUnload: window.desktopBridge === undefined,
+    withResolver: true,
+  });
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!dirty) return;
+    if (!unsaved) return;
+    const submitted = draft;
     setSaving(true);
     const error = await props.onUpdateNote({ id: note.id, ...changes }).then(
       () => null,
@@ -184,7 +271,7 @@ function NoteEditor(props: {
     );
     setSaving(false);
     setSaveError(error);
-    if (error === null) setDraft({});
+    if (error === null) setDraft((current) => draftAfterSave(current, submitted));
   };
 
   return (
@@ -193,15 +280,13 @@ function NoteEditor(props: {
         <p className="m-0 text-muted-foreground">
           Updated {updatedAtFormat.format(new Date(note.updatedAt))}
         </p>
-        <ConfirmActionDialog
-          triggerLabel="Delete note"
-          title={`Delete "${note.title}"?`}
-          description="The note disappears from every connected window. You can't undo this."
-          confirmLabel="Delete forever"
-          agentConfirm="Deletes this note permanently."
-          pendingAnnouncement="Deleting note"
-          onConfirm={() => props.onDeleteNote({ id: note.id })}
-        />
+        <AlertDialogTrigger
+          controller={props.deleteDialog}
+          payload={note}
+          data-variant="destructive"
+        >
+          Delete note
+        </AlertDialogTrigger>
       </div>
       <form className="flex flex-col gap-5" onSubmit={save}>
         <Field>
@@ -236,13 +321,13 @@ function NoteEditor(props: {
           <Button
             type="submit"
             data-variant="solid"
-            disabled={!dirty || saving}
+            disabled={!unsaved || saving}
             focusableWhenDisabled
           >
             Save note
           </Button>
           <span role="status" className="text-muted-foreground">
-            {saving ? "Saving..." : dirty ? "Unsaved changes" : ""}
+            {saving ? "Saving..." : unsaved ? "Unsaved changes" : ""}
           </span>
         </div>
         {saveError !== null && (
@@ -251,6 +336,32 @@ function NoteEditor(props: {
           </p>
         )}
       </form>
+      <AlertDialog
+        open={leave.status === "blocked"}
+        onOpenChange={(open, details) => {
+          if (open || leave.status !== "blocked") return;
+          if (details.returnValue === "discard") leave.proceed();
+          else leave.reset();
+        }}
+      >
+        <AlertDialogBackdrop />
+        <AlertDialogContent className="flex max-w-md flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <AlertDialogTitle className="m-0 text-base font-semibold">
+              Discard unsaved changes?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="m-0 text-muted-foreground">
+              Your edits to "{note.title}" are lost if you leave without saving.
+            </AlertDialogDescription>
+          </div>
+          <div className="flex justify-end gap-2">
+            <AlertDialogClose>Keep editing</AlertDialogClose>
+            <AlertDialogClose value="discard" data-variant="destructive">
+              Discard changes
+            </AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

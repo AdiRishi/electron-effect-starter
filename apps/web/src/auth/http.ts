@@ -3,6 +3,7 @@ import {
   createPairingLink,
   logoutAuthSession,
   revokeAuthSession,
+  revokePairingLink,
 } from "@starter/client-runtime/state/session";
 import type { AuthSessionId } from "@starter/contracts";
 import * as Effect from "effect/Effect";
@@ -72,4 +73,8 @@ export async function createSignInLink(backend: Backend) {
 
 export async function revokeSession(backend: Backend, sessionId: AuthSessionId) {
   await runBackend(backend, revokeAuthSession(backend.httpBaseUrl, sessionId));
+}
+
+export async function revokeSignInLink(backend: Backend, id: string) {
+  await runBackend(backend, revokePairingLink(backend.httpBaseUrl, id));
 }

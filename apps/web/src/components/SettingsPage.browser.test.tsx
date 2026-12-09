@@ -45,7 +45,15 @@ const session = (
 });
 
 const ACCESS: AuthAccessSnapshot = {
-  pairingLinks: [],
+  pairingLinks: [
+    {
+      id: "link-old",
+      label: "Browser sign-in link",
+      scopes: ["app:read", "app:write"],
+      createdAt: DateTime.makeUnsafe("2026-03-01T08:55:00.000Z"),
+      expiresAt: DateTime.makeUnsafe("2026-03-01T09:00:00.000Z"),
+    },
+  ],
   clientSessions: [
     session("desktop", {
       role: "owner",
@@ -61,27 +69,43 @@ const ACCESS: AuthAccessSnapshot = {
   ],
 };
 
-/** The server's access endpoints: a revoke removes the session from the live list it pushes. */
+/**
+ * The server's access endpoints: a revoke removes the session or link from the live list it
+ * pushes. Set `revokeStatus` to make every revoke fail with that status.
+ */
 class FakeAccessServer {
   readonly accessAtom = Atom.make(AsyncResult.success(ACCESS));
   readonly revoked: Array<string> = [];
+  revokeStatus: number | null = null;
 
   constructor(private readonly registry: AtomRegistry.AtomRegistry) {}
+
+  private publish(change: (access: AuthAccessSnapshot) => AuthAccessSnapshot) {
+    const current = AsyncResult.getOrThrow(this.registry.get(this.accessAtom));
+    this.registry.set(this.accessAtom, AsyncResult.success(change(current)));
+  }
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const { pathname } = new URL(String(input));
     if (pathname === "/api/auth/sessions/revoke") {
+      if (this.revokeStatus !== null) return new Response(null, { status: this.revokeStatus });
       const { sessionId } = await new Response(init?.body).json();
       this.revoked.push(sessionId);
-      const current = AsyncResult.getOrThrow(this.registry.get(this.accessAtom));
-      this.registry.set(
-        this.accessAtom,
-        AsyncResult.success({
-          ...current,
-          clientSessions: current.clientSessions.filter((item) => item.sessionId !== sessionId),
-        }),
-      );
+      this.publish((access) => ({
+        ...access,
+        clientSessions: access.clientSessions.filter((item) => item.sessionId !== sessionId),
+      }));
       return new Response(null, { status: 204 });
+    }
+    if (pathname === "/api/auth/pairing-links/revoke") {
+      if (this.revokeStatus !== null) return new Response(null, { status: this.revokeStatus });
+      const { id } = await new Response(init?.body).json();
+      this.revoked.push(id);
+      this.publish((access) => ({
+        ...access,
+        pairingLinks: access.pairingLinks.filter((item) => item.id !== id),
+      }));
+      return Response.json({ revoked: true });
     }
     if (pathname === "/api/auth/pairing-links") {
       return Response.json({
@@ -161,5 +185,60 @@ describe("SettingsPage", () => {
     await expect.element(screen.getByText("Firefox on Linux")).not.toBeInTheDocument();
     expect(server.revoked).toEqual(["laptop-browser"]);
     await expect.element(screen.getByText("Desktop app (this window)")).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Active sessions" })).toHaveFocus();
+  });
+
+  it("keeps the revoke dialog open and shows why the revoke failed", async () => {
+    const { screen, server } = await renderSettings({
+      role: "owner",
+      scopes: ["app:read", "app:write", "auth:manage"],
+    });
+    await using _screen = screen;
+    server.revokeStatus = 500;
+
+    await screen.getByRole("button", { name: "Revoke Firefox on Linux" }).click();
+    await page.getByRole("button", { name: "Sign it out" }).click();
+
+    const dialog = page.getByRole("alertdialog", { name: "Revoke Firefox on Linux?" });
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("http://127.0.0.1:3773/api/auth/sessions/revoke returned status 500.");
+    await expect.element(dialog).toBeVisible();
+    expect(server.revoked).toEqual([]);
+  });
+
+  it("lists unused sign-in links and revokes one", async () => {
+    const { screen, server } = await renderSettings({
+      role: "owner",
+      scopes: ["app:read", "app:write", "auth:manage"],
+    });
+    await using _screen = screen;
+    const revoke = screen.getByRole("button", { name: /^Revoke Browser sign-in link, expires / });
+    await expect.element(revoke).toBeVisible();
+
+    await revoke.click();
+
+    await expect.element(revoke).not.toBeInTheDocument();
+    expect(server.revoked).toEqual(["link-old"]);
+    await expect.element(screen.getByRole("button", { name: "Create sign-in link" })).toHaveFocus();
+  });
+
+  it("keeps a sign-in link and shows why its revoke failed", async () => {
+    const { screen, server } = await renderSettings({
+      role: "owner",
+      scopes: ["app:read", "app:write", "auth:manage"],
+    });
+    await using _screen = screen;
+    server.revokeStatus = 500;
+
+    const revoke = screen.getByRole("button", { name: /^Revoke Browser sign-in link, expires / });
+    await revoke.click();
+
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "http://127.0.0.1:3773/api/auth/pairing-links/revoke returned status 500.",
+      );
+    await expect.element(revoke).toBeVisible();
   });
 });

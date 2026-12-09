@@ -73,15 +73,19 @@ describe("PairingView", () => {
       signedInResponse(),
     );
     using _fetch = stubGlobal("fetch", fetch);
-    const onSignedIn = vi.fn();
+    const signedIn = Promise.withResolvers<void>();
     await using screen = await render(
-      <PairingView httpBaseUrl={HTTP_BASE_URL} initialError={null} onSignedIn={onSignedIn} />,
+      <PairingView
+        httpBaseUrl={HTTP_BASE_URL}
+        initialError={null}
+        onSignedIn={() => signedIn.resolve()}
+      />,
     );
 
     await screen.getByLabelText("Pairing token").fill("  fresh-token  ");
     await screen.getByRole("button", { name: "Sign in" }).click();
 
-    await expect.poll(() => onSignedIn.mock.calls.length).toBe(1);
+    await signedIn.promise;
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(String(url)).toBe(`${HTTP_BASE_URL}/api/auth/bootstrap`);
     expect(init?.method).toBe("POST");

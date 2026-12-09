@@ -42,7 +42,7 @@ export function createClientEnvironment(
   return {
     backend,
     descriptor,
-    context,
+    connectionStateAtom: context.connectionStateAtom,
     notes: createNotesAtoms(context),
     authAccessAtom: createAuthAccessAtom(context),
     retryConnectionAtom: context.runtime.fn(() =>

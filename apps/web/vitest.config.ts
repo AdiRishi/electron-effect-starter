@@ -30,7 +30,11 @@ export default mergeConfig(
         {
           extends: true,
           optimizeDeps: {
-            include: ["@ui-sdk/react/agent", "effect/http/FetchHttpClient"],
+            include: [
+              "@tanstack/react-router",
+              "@ui-sdk/react/agent",
+              "effect/http/FetchHttpClient",
+            ],
           },
           test: {
             name: "browser",
