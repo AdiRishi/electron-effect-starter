@@ -35,6 +35,8 @@ A packaged app opens its window at once. The renderer asks for the server URL ov
 
 `DesktopBackendManager` (`apps/desktop/src/backend/DesktopBackendManager.ts`) keeps the server running. If the server exits, the manager restarts it after a delay that starts at 500 ms and doubles up to 10 s. A server that becomes ready resets the delay. It waits up to 3 minutes for readiness, and longer while the server reports database migration progress. On quit it sends `SIGTERM`, then `SIGKILL` after 5 s.
 
+When the server fails to start three times in a row, or starts and does not become ready in time, the main process opens the startup recovery window (`apps/desktop/src/app/DesktopStartupRecovery.ts`). The window shows the reason and the end of the server's output. It offers to install an available update, to open the release page of the last version that started on this machine, to copy the details, or to quit. The manager keeps restarting the server in the meantime, and the window closes when the server becomes ready and the main window is visible. A server that fails after the main window is visible does not open the recovery window. The renderer shows its reconnecting state instead.
+
 The server also watches its launcher. If its parent process changes, the server stops, so an orphaned server cannot keep the state directory lock (`apps/server/src/launcherWatch.ts`). Windows does not run this check.
 
 ### Browser mode
@@ -83,7 +85,7 @@ The server keeps everything in one state directory:
 | `secrets/`            | The session signing key.                                                                         |
 | `logs/`               | Server logs.                                                                                     |
 
-The desktop app also writes `desktop-settings.json` and its own logs in the same directory.
+The desktop app also writes `desktop-settings.json`, `desktop-last-started-version` and its own logs in the same directory.
 
 The state directory is `<base>/userdata`. The base directory comes from `--base-dir`, then `STARTER_HOME`, then `~/.electron-effect-starter`. A development server without an explicit base uses `<base>/dev`, so it never opens the installed app's database. A git worktree uses its own `.data` directory, as [development](./development.md) explains.
 

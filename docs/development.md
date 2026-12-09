@@ -120,6 +120,8 @@ pnpm release:smoke
 
 CI also fails when `apps/web/src/routeTree.gen.ts` differs from what the build generates. Commit that file after you add or rename a route.
 
+After the build, CI launches the desktop app and saves a note in it. See [the desktop launch check](./testing.md#the-desktop-launch-check).
+
 ## Scripts
 
 Repository scripts in `scripts/` are Effect programs that Node runs directly. Parse arguments with `effect/cli` (`Command`, `Flag`, `Argument`). Use `FileSystem`, `Path` and `ChildProcess` from `NodeServices.layer` instead of Node built-ins. Export the core functions so tests can import them, and run the command only under `if (import.meta.main)`. `scripts/dev-runner.ts` follows all of these.

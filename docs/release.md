@@ -13,7 +13,7 @@ The version must be a stable `X.Y.Z`. The workflow rejects a prerelease such as 
 
 ## What the workflow does
 
-1. **Checks.** It runs `.github/workflows/ci.yml`: format, lint, knip, typecheck, tests, build, the route tree check, and `pnpm release:smoke`. A failure stops the release.
+1. **Checks.** It runs `.github/workflows/ci.yml`: format, lint, knip, typecheck, tests, build, the route tree check, `pnpm release:smoke`, and the [desktop launch check](./testing.md#the-desktop-launch-check). A failure stops the release.
 2. **Bundles.** On Linux, it sets every package version to the release version with `scripts/update-release-package-versions.ts`, runs `pnpm build`, and uploads the web, server and Electron bundles. The bundles are plain JavaScript, so one job builds them for every platform.
 3. **Desktop.** Five jobs package the bundles with `scripts/build-desktop-artifact.ts --skip-build`:
 
@@ -22,6 +22,8 @@ The version must be a stable `X.Y.Z`. The workflow rejects a prerelease such as 
    | macOS    | arm64, x64    | `macos-15`                         | DMG and zip      |
    | Linux    | x64, arm64    | `ubuntu-24.04`, `ubuntu-24.04-arm` | AppImage and deb |
    | Windows  | x64           | `windows-2025`                     | NSIS installer   |
+
+   The macOS arm64 and Linux x64 jobs then run the [desktop launch check](./testing.md#the-desktop-launch-check) against the packaged app. A build that cannot open and save a note is not uploaded.
 
 4. **Publish.** It merges the macOS update manifests and runs `gh release create v<version>` with every artifact and generated release notes.
 

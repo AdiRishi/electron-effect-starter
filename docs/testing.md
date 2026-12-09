@@ -132,6 +132,22 @@ it("sends a browser whose session was rejected back to sign-in", async () => {
 | `starter/no-frame-waits-in-browser-tests`    | Waiting on animation frames, transitions or real timers in browser tests. |
 | `starter/no-dom-test-environment`            | Per-file Vitest environments and DOM emulator imports.                    |
 
+## The desktop launch check
+
+`scripts/smoke-desktop-app.ts` starts the real desktop app with an empty state directory and attaches to it over the Chrome DevTools port. It clicks **New note**, types a title, saves, and waits for the title in the notes list. A pass proves that the window opens, the preload bridge works, the desktop app signs in, the RPC session connects, and SQLite accepts a write. No unit test covers that chain.
+
+CI runs it after the build against the unpackaged app. The release workflow runs it against the packaged macOS arm64 and Linux x64 apps before it uploads them. On failure, the job uploads a screenshot of the window and the app's logs.
+
+Run it locally after `pnpm build`:
+
+```bash
+node scripts/smoke-desktop-app.ts \
+  --executable "$(node apps/desktop/scripts/ensure-electron-runtime.mjs)" \
+  --app apps/desktop
+```
+
+The unpackaged app runs the server from `apps/server/src/bin.ts`, so this run does not load the server bundle. Only the release run does.
+
 ## Commands
 
 Install Chromium for the browser tests once:
