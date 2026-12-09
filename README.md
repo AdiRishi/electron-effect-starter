@@ -19,32 +19,34 @@ Built with Effect 4, Electron 45, React 19, TypeScript 7, Vite, Tailwind CSS 4, 
 
 ## Get started
 
-You need Node.js 24 or later and [pnpm](https://pnpm.io).
+You need Node.js 24.10 or later (Node 26 recommended) and [pnpm](https://pnpm.io).
 
 ```bash
 npx degit AdiRishi/electron-effect-starter my-app
 cd my-app
 rm -rf repos/effect
 git init && git add -A && git commit -m "Start from electron-effect-starter"
-git subtree add --prefix=repos/effect https://github.com/Effect-TS/effect.git main --squash
+git subtree add --prefix=repos/effect https://github.com/Effect-TS/effect.git effect@4.2.1 --squash
 pnpm install
 pnpm dev:desktop
 ```
 
-`degit` copies the vendored Effect source in `repos/effect` without its git history, so the steps above add it back as a git subtree. That keeps `pnpm sync:repos` working for pulling in newer Effect source.
+`degit` copies the vendored Effect source in `repos/effect` without its git history, so the steps above add it back as a git subtree at the Effect version the app runs. That keeps `pnpm sync:repos` working for pulling in newer Effect source.
 
 To run it in a browser instead, use `pnpm dev` and open the sign-in link the server prints.
 
 <details>
 <summary>Make it yours</summary>
 
-The name appears as `electron-effect-starter`, `Electron Effect Starter` and the app ID `com.example.electron-effect-starter`. Replace all three before you install:
+The name appears as `electron-effect-starter`, `Electron Effect Starter` and the app ID `com.example.electron-effect-starter`. Rename the project after `pnpm install` and before the first `pnpm dev:desktop`, because the app keeps its data in `~/.electron-effect-starter`:
 
 ```bash
-grep -rlI --exclude-dir=repos -e electron-effect-starter -e "Electron Effect Starter" . | xargs sed -i '' -e 's/com\.example\.electron-effect-starter/com.acme.my-app/g' -e 's/electron-effect-starter/my-app/g' -e 's/Electron Effect Starter/My App/g'
+pnpm rename my-app --app-id com.acme.my-app
+pnpm fmt
+git commit -am "Rename to my-app"
 ```
 
-On Linux, use `sed -i` without the empty string.
+The script rewrites every git-tracked text file outside `repos/`. The product name defaults to the name in title case, such as `My App`. Pass `--title "Acme Notes"` to choose another.
 
 </details>
 
