@@ -31,7 +31,6 @@ const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 const DESKTOP_BACKEND_BIND_HOST = "127.0.0.1";
 const DESKTOP_BACKEND_CONTROL_FD = 4;
-const DESKTOP_ENV_PREFIX = "STARTER_";
 
 class DesktopBackendPortUnavailableError extends Schema.TaggedError<
   DesktopBackendPortUnavailableError,
@@ -79,13 +78,15 @@ export class DesktopBackendConfiguration extends Context.Service<
   }
 >()("@starter/desktop/backend/DesktopBackendConfiguration") {}
 
-/** Blanks every inherited `STARTER_*` variable so the desktop's settings cannot leak into the server. */
-const backendChildEnv = (inherited: NodeJS.ProcessEnv): Record<string, string | undefined> => ({
-  ...Object.fromEntries(
-    Object.keys(inherited)
-      .filter((name) => name.startsWith(DESKTOP_ENV_PREFIX))
-      .map((name) => [name, undefined]),
-  ),
+const DESKTOP_BACKEND_ENV_NAMES = [
+  "STARTER_PORT",
+  "STARTER_MODE",
+  "STARTER_NO_BROWSER",
+  "STARTER_HOST",
+] as const;
+
+const backendChildEnv = (): Record<string, string | undefined> => ({
+  ...Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined])),
   ELECTRON_RUN_AS_NODE: "1",
 });
 
@@ -118,7 +119,6 @@ const make = Effect.gen(function* () {
   const mac = yield* Mac.Mac;
   const random = yield* SecureRandom.SecureRandom;
   const executablePath = yield* HostProcess.ExecutablePath;
-  const inheritedEnv = yield* HostProcess.Environment;
   const bootstrapSecret = Hex.encode(yield* random.randomBytes(32));
 
   const port = yield* Effect.cached(
@@ -158,7 +158,6 @@ const make = Effect.gen(function* () {
     const bootstrap: DesktopBackendBootstrap = {
       port: backendPort,
       host: DESKTOP_BACKEND_BIND_HOST,
-      desktopBootstrapToken: yield* currentBootstrapToken,
       desktopBootstrapSecret: bootstrapSecret,
       desktopReadinessSecret: readinessSecret,
       controlFd: DESKTOP_BACKEND_CONTROL_FD,
@@ -179,7 +178,7 @@ const make = Effect.gen(function* () {
       ],
       entryPath: environment.backendEntryPath,
       cwd: environment.backendCwd,
-      env: backendChildEnv(inheritedEnv),
+      env: backendChildEnv(),
       httpBaseUrl: new URL(`http://${DESKTOP_BACKEND_BIND_HOST}:${backendPort}`),
       bootstrap,
       readinessProbe,

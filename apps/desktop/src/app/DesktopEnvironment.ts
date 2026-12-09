@@ -19,6 +19,10 @@ export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
 export const resolveDisplayName = (isDevelopment: boolean): string =>
   isDevelopment ? `${APP_DISPLAY_NAME} (Dev)` : APP_DISPLAY_NAME;
 
+// Electron strips spaces but keeps parentheses in its User-Agent token, which makes it invalid.
+export const resolveAppName = (isDevelopment: boolean): string =>
+  isDevelopment ? `${APP_DISPLAY_NAME} Dev` : APP_DISPLAY_NAME;
+
 export interface MakeDesktopEnvironmentInput {
   readonly dirname: string;
   readonly homeDirectory: string;

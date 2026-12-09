@@ -8,7 +8,7 @@ import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 
 const PREPARED_CACHE_DIRECTORY = "server-compile-cache";
-const PREPARED_MODULE_PATTERN = /^(app|server)\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/;
+const PREPARED_MODULE_PATTERN = /^app\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/;
 const CACHE_FILE_PATTERN = /^[a-f0-9]{8}$/;
 
 const runtimeIdentity = () =>
@@ -130,7 +130,7 @@ function removeAbandonedAppImageCaches(serverCacheRoot: string): void {
 
 export function enablePreparedServerCache(entry: string, cacheRoot: string): boolean {
   try {
-    const archive = entry.match(/^(.*[\\/](?:app|server)\.asar)[\\/]/)?.[1];
+    const archive = entry.match(/^(.*[\\/]app\.asar)[\\/]/)?.[1];
     if (!archive) return false;
     const resources = NodeFS.realpathSync(NodePath.dirname(archive));
     const prepared = NodePath.join(resources, PREPARED_CACHE_DIRECTORY);
@@ -154,7 +154,8 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     const result = NodeModule.enableCompileCache({ directory, portable: true });
     const active = NodeModule.getCompileCacheDir();
     if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
-    seedPreparedCache(prepared, active, runtimeIdentity());
+    const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
+    if (seeded) Reflect.set(globalThis, Symbol.for("starter.preparedServerCache"), true);
     return true;
   } catch {
     return false;
@@ -170,10 +171,7 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
 export async function generatePreparedServerCache(resourcesInput: string): Promise<void> {
   const resources = NodeFS.realpathSync(resourcesInput);
   const prepared = NodePath.join(resources, PREPARED_CACHE_DIRECTORY);
-  const archive = NodeFS.existsSync(NodePath.join(resources, "server.asar"))
-    ? "server.asar"
-    : "app.asar";
-  const dist = NodePath.join(resources, archive, "apps/server/dist");
+  const dist = NodePath.join(resources, "app.asar", "apps/server/dist");
   const entry = NodePath.join(dist, "bin.mjs");
   if (!NodeFS.existsSync(entry)) throw new Error(`Missing bundled server entry at ${entry}`);
   NodeFS.mkdirSync(prepared, { recursive: true });
@@ -194,7 +192,7 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
     const key = cacheKey(active, NodePath.join(dist, file));
     if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
     NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-    return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
+    return [{ module: `app.asar/apps/server/dist/${file}`, file: key }];
   });
   if (entries.length !== modules.length) {
     throw new Error("Packaged engine cache key format is unsupported");

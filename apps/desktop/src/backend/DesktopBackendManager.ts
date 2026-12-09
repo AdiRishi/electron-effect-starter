@@ -45,7 +45,7 @@ export const BACKEND_READINESS_TIMEOUT = Duration.minutes(3);
 const DEFAULT_BACKEND_READINESS_INTERVAL = Duration.millis(100);
 const DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT = Duration.seconds(1);
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
-// Consecutive failed starts, without a ready run between them, before the manager stops retrying.
+// Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
 const { logWarning: logBackendProcessWarning } =
@@ -210,12 +210,12 @@ export interface DesktopBackendSnapshot {
 
 export interface DesktopBackendInstance {
   readonly start: Effect.Effect<void>;
-  /** Starts again only when the manager gave up after repeated failed starts. */
+  /** Forgets a reported startup failure so the next wait follows the next restart. */
   readonly retryFailedStartup: Effect.Effect<void>;
   /** Timeout controls the warning; stop still waits for process teardown and exit. */
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
-  /** Resolves with the ready run's config, or fails once the backend stops, gives up, or times out. */
+  /** Resolves with the ready run's config, or fails on stop, a reported startup failure, or timeout. */
   readonly waitForReady: (
     timeout: Duration.Duration,
   ) => Effect.Effect<DesktopBackendStartConfig, DesktopBackendNotReadyError>;
@@ -227,7 +227,7 @@ export interface BackendInstanceSpec {
   /** Receives the ready run's URL and pid; reading current config could race a later restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onStateDirOwned?: () => Effect.Effect<void>;
-  /** Fires once the manager stops restarting a backend that keeps failing to start. */
+  /** Fires on each failed start from the third in a row; the manager keeps restarting. */
   readonly onStartupFailure?: () => Effect.Effect<void>;
 }
 
@@ -345,7 +345,7 @@ const decodeControlLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopBackendControlMessage),
 );
 
-const runBackendProcess = Effect.fn("runBackendProcess")(function* (
+export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   options: RunBackendProcessOptions,
 ): Effect.fn.Return<
   BackendProcessExit,
@@ -561,7 +561,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ...latest,
           desiredRunning: true,
           ready: false,
-          startupFailure: Option.none(),
         }));
         const config = yield* spec.configResolve.pipe(
           Effect.tapError((error) =>
@@ -674,7 +673,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               if (activeRun?.id !== runId) {
                 return [false, latest] as const;
               }
-              return [true, { ...latest, restartAttempt: 0, ready: true }] as const;
+              return [
+                true,
+                { ...latest, restartAttempt: 0, ready: true, startupFailure: Option.none() },
+              ] as const;
             });
             if (!isCurrentRun) {
               return;
@@ -696,6 +698,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               error: error.message,
             });
             yield* backendOutputLog.persistFailureSnapshot({ details: error.message });
+            yield* SubscriptionRef.update(state, (latest) => ({
+              ...latest,
+              startupFailure: Option.some("The server started but did not become ready in time."),
+            }));
+            yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
           }),
           onOutput: (streamName, chunk) =>
             Ref.modify(outputTail, (tail) => {
@@ -737,74 +744,60 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   ).pipe(Effect.withSpan("desktop.backend.start"));
 
   const scheduleRestart = Effect.fn("desktop.backend.scheduleRestart")(function* (reason: string) {
-    const decision = yield* SubscriptionRef.modify(
-      state,
-      (
-        latest,
-      ): readonly [
-        (
-          | { readonly _tag: "Skip" }
-          | { readonly _tag: "GiveUp" }
-          | {
-              readonly _tag: "Restart";
-              readonly delay: Duration.Duration;
-            }
-        ),
-        BackendManagerState,
-      ] => {
-        if (!latest.desiredRunning || Option.isSome(latest.restartFiber)) {
-          return [{ _tag: "Skip" }, latest];
-        }
-        if (latest.restartAttempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
-          return [
-            { _tag: "GiveUp" },
-            { ...latest, desiredRunning: false, startupFailure: Option.some(reason) },
-          ];
-        }
-        return [
-          { _tag: "Restart", delay: calculateRestartDelay(latest.restartAttempt) },
-          { ...latest, restartAttempt: latest.restartAttempt + 1 },
-        ];
-      },
-    );
-    if (decision._tag === "Skip") {
-      return;
-    }
-    if (decision._tag === "GiveUp") {
-      yield* logBackendError("backend failed to start repeatedly; not restarting it", {
-        reason,
-        restarts: STARTUP_FAILURE_RESTART_ATTEMPTS,
-      });
-      yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
-      return;
-    }
+    const scheduled = yield* SubscriptionRef.modify(state, (latest) => {
+      if (!latest.desiredRunning || Option.isSome(latest.restartFiber)) {
+        return [Option.none<{ delay: Duration.Duration; attempt: number }>(), latest] as const;
+      }
 
-    yield* logBackendError("backend exited unexpectedly; restart scheduled", {
-      reason,
-      delayMs: Duration.toMillis(decision.delay),
+      const attempt = latest.restartAttempt + 1;
+      return [
+        Option.some({ delay: calculateRestartDelay(latest.restartAttempt), attempt }),
+        {
+          ...latest,
+          restartAttempt: attempt,
+          startupFailure:
+            attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS
+              ? Option.some(reason)
+              : latest.startupFailure,
+        },
+      ] as const;
     });
-    const restartFiber = yield* Effect.forkIn(
-      Effect.sleep(decision.delay).pipe(
-        Effect.andThen(
-          SubscriptionRef.modify(state, (latest) => [
-            latest.desiredRunning,
-            { ...latest, restartFiber: Option.none() },
-          ]),
-        ),
-        Effect.flatMap((shouldRestart) => (shouldRestart ? start : Effect.void)),
-        Effect.catchCause((cause) =>
-          logBackendError("desktop backend restart fiber failed", {
-            cause: Cause.pretty(cause),
-          }),
-        ),
-      ),
-      parentScope,
-    );
-    yield* SubscriptionRef.update(state, (latest) =>
-      Option.isNone(latest.restartFiber)
-        ? { ...latest, restartFiber: Option.some(restartFiber) }
-        : latest,
-    );
+
+    yield* Option.match(scheduled, {
+      onNone: () => Effect.void,
+      onSome: Effect.fn("desktop.backend.scheduleRestartFiber")(function* ({ delay, attempt }) {
+        yield* logBackendError("backend exited unexpectedly; restart scheduled", {
+          reason,
+          delayMs: Duration.toMillis(delay),
+        });
+        // Report a backend that keeps failing to start; retries still pick up a fix.
+        if (attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
+          yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
+        }
+        const restartFiber = yield* Effect.forkIn(
+          Effect.sleep(delay).pipe(
+            Effect.andThen(
+              SubscriptionRef.modify(state, (latest) => [
+                latest.desiredRunning,
+                { ...latest, restartFiber: Option.none() },
+              ]),
+            ),
+            Effect.flatMap((shouldRestart) => (shouldRestart ? start : Effect.void)),
+            Effect.catchCause((cause) =>
+              logBackendError("desktop backend restart fiber failed", {
+                cause: Cause.pretty(cause),
+              }),
+            ),
+          ),
+          parentScope,
+        );
+        yield* SubscriptionRef.update(state, (latest) =>
+          Option.isNone(latest.restartFiber)
+            ? { ...latest, restartFiber: Option.some(restartFiber) }
+            : latest,
+        );
+      }),
+    });
   });
 
   const stop = Effect.fn("desktop.backend.stop")(function* (options?: {
@@ -877,20 +870,20 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  const retryFailedStartup = SubscriptionRef.modify(state, (latest) =>
-    Option.isSome(latest.startupFailure)
-      ? ([true, { ...latest, restartAttempt: 0 }] as const)
-      : ([false, latest] as const),
-  ).pipe(
-    Effect.flatMap((failed) => (failed ? start : Effect.void)),
-    Effect.withSpan("desktop.backend.retryFailedStartup"),
-  );
+  // Restarts continue on their own; the attempt count stays, so another failed start reports at once.
+  const retryFailedStartup = SubscriptionRef.update(state, (latest) => ({
+    ...latest,
+    startupFailure: Option.none<string>(),
+  })).pipe(Effect.withSpan("desktop.backend.retryFailedStartup"));
 
   const waitForReady = Effect.fn("DesktopBackendManager.waitForReady")(function* (
     timeout: Duration.Duration,
   ) {
     const settled = yield* SubscriptionRef.changes(state).pipe(
-      Stream.filter((current) => current.ready || !current.desiredRunning),
+      Stream.filter(
+        (current) =>
+          current.ready || !current.desiredRunning || Option.isSome(current.startupFailure),
+      ),
       Stream.runHead,
       Effect.timeoutOption(timeout),
       Effect.map(Option.flatten),

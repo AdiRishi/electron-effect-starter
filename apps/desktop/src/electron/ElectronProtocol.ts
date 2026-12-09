@@ -184,8 +184,7 @@ const make = Effect.gen(function* () {
           : proxyRequest(request, input.targetOrigin, DESKTOP_APP_HOST).pipe(
               Effect.map((response) => withContentSecurityPolicy(response, contentSecurityPolicy)),
               Effect.catchTags({
-                ElectronProtocolFetchError: () =>
-                  Effect.succeed(new Response(null, { status: 502 })),
+                ElectronProtocolFetchError: (error) => Effect.die(error.cause),
               }),
             );
 

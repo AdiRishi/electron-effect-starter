@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 
@@ -25,6 +26,8 @@ const BOOTSTRAP_PATH = "/api/auth/bootstrap";
 const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
 const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
+// A stalled backend can accept the connection and never answer.
+const BOOTSTRAP_ATTEMPT_TIMEOUT = Duration.seconds(10);
 // Re-mint before expiry so the renderer never receives a token about to lapse.
 const SESSION_REFRESH_MARGIN = Duration.minutes(5);
 
@@ -34,6 +37,15 @@ class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedErro
 >()("DesktopLocalEnvironmentAuthSessionBootstrapError", { cause: Schema.Defect() }) {
   override get message(): string {
     return "Failed to create the local desktop bearer session.";
+  }
+}
+
+class DesktopLocalEnvironmentAuthAttemptTimeoutError extends Schema.TaggedError<
+  DesktopLocalEnvironmentAuthAttemptTimeoutError,
+  { readonly brand: unique symbol }
+>()("DesktopLocalEnvironmentAuthAttemptTimeoutError", {}) {
+  override get message(): string {
+    return "The local server did not answer the bearer session exchange in time.";
   }
 }
 
@@ -52,7 +64,10 @@ export class DesktopLocalEnvironmentAuth extends Context.Service<
   }
 >()("@starter/desktop/backend/DesktopLocalEnvironmentAuth") {}
 
+const isAttemptTimeout = Schema.is(DesktopLocalEnvironmentAuthAttemptTimeoutError);
+
 const isTransientBootstrapError = (error: unknown): boolean => {
+  if (isAttemptTimeout(error)) return true;
   if (!HttpClientError.isHttpClientError(error)) return false;
   return (
     error.reason._tag === "TransportError" ||
@@ -67,6 +82,7 @@ const decodeBootstrapResult = HttpClientResponse.schemaBodyJson(AuthBootstrapRes
 const make = Effect.gen(function* () {
   const backend = yield* DesktopBackendManager.DesktopBackendManager;
   const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+  const { displayName } = yield* DesktopEnvironment.DesktopEnvironment;
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const sessionRef = yield* Ref.make(
     Option.none<{
@@ -80,14 +96,20 @@ const make = Effect.gen(function* () {
     // Each attempt goes only to a backend that is currently ready, within the minting budget.
     const config = yield* backend.waitForReady(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT);
     const body = yield* encodeBootstrapInput({
-      // The rotating token; the launch token in the bootstrap payload may be from an earlier window.
       credential: yield* configuration.currentBootstrapToken,
       sessionMethod: "bearer-session-token",
+      clientLabel: displayName,
     });
     const request = yield* HttpClientRequest.post(new URL(BOOTSTRAP_PATH, config.httpBaseUrl)).pipe(
       HttpClientRequest.bodyJson(body),
     );
-    return yield* httpClient.execute(request).pipe(Effect.flatMap(decodeBootstrapResult));
+    return yield* httpClient.execute(request).pipe(
+      Effect.flatMap(decodeBootstrapResult),
+      Effect.timeoutOrElse({
+        duration: BOOTSTRAP_ATTEMPT_TIMEOUT,
+        orElse: () => Effect.fail(new DesktopLocalEnvironmentAuthAttemptTimeoutError()),
+      }),
+    );
   });
 
   const mint = exchange.pipe(
