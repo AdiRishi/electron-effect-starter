@@ -85,8 +85,8 @@ try {
   );
   const endpoint = await waitForDevToolsEndpoint(child);
   browser = await chromium.connectOverCDP(endpoint, { timeout: STEP_TIMEOUT_MS });
-  // A backend that never starts leaves the window on "Can't reach the server", so the notes wait
-  // below fails and its screenshot shows the startup error.
+  // A backend that never starts leaves the main window blank and opens the startup recovery
+  // window, so the notes wait below fails and the screenshots show the startup error.
   step = "waiting for the first window";
   const context = browser.contexts()[0];
   if (!context) throw new Error("The app exposed no browser context over DevTools.");
@@ -111,9 +111,18 @@ try {
       .waitFor({ timeout: STEP_TIMEOUT_MS });
   } catch (error) {
     NodeFS.mkdirSync(artifactsDir, { recursive: true });
-    await page
-      .screenshot({ path: NodePath.join(artifactsDir, "window.png"), timeout: 10_000 })
-      .catch(() => {});
+    await Promise.all(
+      context
+        .pages()
+        .map((open, index) =>
+          open
+            .screenshot({
+              path: NodePath.join(artifactsDir, `window-${index}.png`),
+              timeout: 10_000,
+            })
+            .catch(() => {}),
+        ),
+    );
     throw error;
   }
   console.log("Desktop launch check passed: the app opened and saved a note.");

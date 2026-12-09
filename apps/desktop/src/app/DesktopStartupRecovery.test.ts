@@ -119,7 +119,7 @@ describe("resolveStartupRecoveryOffer", () => {
 it.effect.each([
   { visible: true, started: false, closeMain: false },
   { visible: true, started: true, closeMain: false },
-])("closes recovery safely with closeMain=$closeMain", ({ visible, started, closeMain }) =>
+])("closes recovery safely with started=$started", ({ visible, started, closeMain }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const checked = yield* Deferred.make<void>();
