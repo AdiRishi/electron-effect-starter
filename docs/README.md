@@ -11,3 +11,4 @@ These pages describe the rules that keep the starter's core working. Read the on
 | [Testing](./testing.md)                       | You write or review a test.                                                                           |
 | [Development](./development.md)               | You run the app, debug the desktop renderer, add an RPC method or a migration, or rename the project. |
 | [Release](./release.md)                       | You cut a release, set up signing, or change auto-update.                                             |
+| [Observability](./observability.md)           | You need to see what a request did, read a trace file, or send traces to a collector.                 |

@@ -83,7 +83,7 @@ The server keeps everything in one state directory:
 | `server-runtime.json` | The running server's pid, host, port and origin. The `pair` command and the desktop app read it. |
 | `environment-id`      | The server's stable environment id.                                                              |
 | `secrets/`            | The session signing key.                                                                         |
-| `logs/`               | Server logs.                                                                                     |
+| `logs/`               | Server logs and trace files. See [observability](./observability.md).                            |
 
 The desktop app also writes `desktop-settings.json`, `desktop-last-started-version` and its own logs in the same directory.
 

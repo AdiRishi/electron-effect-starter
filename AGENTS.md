@@ -34,6 +34,7 @@ Open the page in `docs/` that matches your change:
 - `docs/testing.md`: what to test, `TestClock`, browser tests, fixtures and test commands.
 - `docs/development.md`: dev modes, ports and worktree state, renderer debugging, adding an RPC method or a migration.
 - `docs/release.md`: the release workflow, signing secrets, update feeds and `pnpm release:smoke`.
+- `docs/observability.md`: trace files, the span record format, what is redacted, and OTLP export.
 
 ## Verification commands
 
