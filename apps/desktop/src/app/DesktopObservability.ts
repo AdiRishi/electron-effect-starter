@@ -364,7 +364,10 @@ const layerTracing = Layer.unwrap(
           }),
         );
         // An unwritable log directory leaves the default tracer in place, so the app still starts.
-        if (Exit.isFailure(opened)) return Layer.empty;
+        if (Exit.isFailure(opened)) {
+          yield* Effect.logWarning("could not open the desktop trace file", opened.cause);
+          return Layer.empty;
+        }
         const sink = opened.value;
         // Unscoped: Electron can exit without closing the app scope, e.g. when the display drops.
         process.once("exit", sink.flushSync);
