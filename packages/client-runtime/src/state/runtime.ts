@@ -50,6 +50,8 @@ export function makeClientRuntimeContext<E>(
  * A request its session's close cut short fails with an `RpcClientError`, so the
  * server may or may not have applied it. `reply` turns the server's answer into the
  * command's result, and can record it in other atoms before the command resolves.
+ * Calling a command again while it is in flight interrupts the first call on the
+ * client only, so a caller that needs each result waits for one before the next.
  */
 export function createRpcCommand<E, Tag extends EnvironmentUnaryRpcTag, A>(
   context: ClientRuntimeContext<E>,
