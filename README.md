@@ -59,27 +59,9 @@ The rename leaves these names unchanged. Edit them by hand if you want to change
 
 </details>
 
-## Release signing
+## Docs
 
-Release builds are unsigned unless you set these repository secrets. Linux builds are never signed. An unsigned macOS build gets no update feed, because macOS will not install an unsigned update.
-
-macOS signing and notarization need all five secrets:
-
-- `CSC_LINK`: your Developer ID Application certificate as a base64-encoded `.p12` file.
-- `CSC_KEY_PASSWORD`: the password of that `.p12` file.
-- `APPLE_API_KEY`: the raw contents of your App Store Connect API key `.p8` file.
-- `APPLE_API_KEY_ID`: the ID of that key.
-- `APPLE_API_ISSUER`: the issuer ID of that key.
-
-Windows signing uses Azure Trusted Signing and needs all seven secrets:
-
-- `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`: a Microsoft Entra app that can sign with your certificate profile.
-- `AZURE_TRUSTED_SIGNING_ENDPOINT`: the endpoint of your signing account's region, such as `https://eus.codesigning.azure.net/`.
-- `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`: the name of your signing account.
-- `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`: the name of your certificate profile.
-- `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`: the common name on your certificate.
-
-If any secret for a platform is missing, the release builds that platform unsigned.
+The [docs](./docs/README.md) explain the architecture, the auth model, the connection runtime, testing, development and releases. [Release](./docs/release.md) lists the secrets that sign macOS and Windows builds.
 
 ## Credits
 
