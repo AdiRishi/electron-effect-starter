@@ -1,4 +1,4 @@
-import { WS_TICKET_QUERY_PARAM } from "@starter/contracts";
+import { redactCauseCredentials, redactCredentials } from "@starter/shared/credentialRedaction";
 import { makeAsyncRotatingFileSink } from "@starter/shared/logging";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -13,32 +13,12 @@ const LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
 const LOG_FILE_MAX_FILES = 5;
 const LOG_FILE_BATCH_WINDOW = "1 second";
 
-// Request logs carry the upgrade URL with its WebSocket ticket, and errors can quote headers.
-const CREDENTIAL_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [new RegExp(`([?&#](?:${WS_TICKET_QUERY_PARAM}|token)=)[^&#\\s"']+`, "g"), "$1[redacted]"],
-  [/(Bearer\s+)[\w.~+/=-]+/gi, "$1[redacted]"],
-];
-
-const redactCredentials = (text: string): string =>
-  CREDENTIAL_PATTERNS.reduce(
-    (current, [pattern, replacement]) => current.replace(pattern, replacement),
-    text,
-  );
-
 const redactMessage = (message: unknown): unknown =>
   typeof message === "string"
     ? redactCredentials(message)
     : Array.isArray(message)
       ? message.map(redactMessage)
       : message;
-
-// A failure's message, such as an HTTP error quoting the request URL, can carry a credential.
-const redactCause = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
-  if (cause.reasons.length === 0 || Cause.hasInterruptsOnly(cause)) return cause;
-  const pretty = Cause.pretty(cause);
-  const redacted = redactCredentials(pretty);
-  return redacted === pretty ? cause : Cause.die(new Error(redacted));
-};
 
 // consolePretty collapses Cause fields via util.inspect; render them with Cause.pretty like standalone arguments.
 const consoleLogger = (): Logger.Logger<unknown, void> => {
@@ -49,7 +29,7 @@ const consoleLogger = (): Logger.Logger<unknown, void> => {
       message: Array.isArray(options.message)
         ? options.message.map((part) => redactMessage(prettyCauseFields(part)))
         : redactMessage(prettyCauseFields(options.message)),
-      cause: redactCause(options.cause),
+      cause: redactCauseCredentials(options.cause),
     }),
   );
 };

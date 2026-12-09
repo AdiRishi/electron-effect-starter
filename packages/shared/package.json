@@ -40,6 +40,10 @@
       "types": "./src/schemaJson.ts",
       "import": "./src/schemaJson.ts"
     },
+    "./credentialRedaction": {
+      "types": "./src/credentialRedaction.ts",
+      "import": "./src/credentialRedaction.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
