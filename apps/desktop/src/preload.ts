@@ -33,7 +33,8 @@ const isUpdateState = (value: unknown): value is DesktopUpdateState =>
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.GET_APP_INFO_CHANNEL),
   getLocalServerUrl: () => ipcRenderer.invoke(IpcChannels.GET_LOCAL_SERVER_URL_CHANNEL),
-  getLocalAuthToken: () => ipcRenderer.invoke(IpcChannels.GET_LOCAL_AUTH_TOKEN_CHANNEL),
+  getLocalAuthToken: (options) =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_AUTH_TOKEN_CHANNEL, options),
   openExternal: (url) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   getTheme: () => ipcRenderer.invoke(IpcChannels.GET_THEME_CHANNEL),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),

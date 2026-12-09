@@ -212,4 +212,36 @@ describe("resolveAppSession in the desktop app", () => {
     expect(server.bootstrapCredentials).toEqual([]);
     expect(currentUrl().searchParams.get("token")).toBe("browser-only");
   });
+
+  it("forces a fresh desktop bearer session when the cached token was revoked", async () => {
+    const refreshFlags: Array<boolean> = [];
+    let cachedToken = "revoked-desktop-token";
+    using _bridge = new FakeDesktopBridge({
+      getLocalServerUrl: async () => "http://127.0.0.1:3773",
+      getLocalAuthToken: async (options) => {
+        const forceRefresh = options?.forceRefresh === true;
+        refreshFlags.push(forceRefresh);
+        if (forceRefresh) cachedToken = "fresh-desktop-token";
+        return {
+          sessionToken: cachedToken,
+          expiresAt: "2026-04-01T00:00:00.000Z",
+        };
+      },
+    });
+    const server = serve({
+      sessionReplies: [
+        [200, SIGNED_OUT],
+        [200, { ...SIGNED_IN, role: "owner", scopes: ["app:read", "app:write", "auth:manage"] }],
+      ],
+    });
+
+    const session = await resolveAppSession();
+
+    expect(session.status).toBe("signed-in");
+    expect(refreshFlags).toEqual([false, true, false]);
+    expect(server.sessionAuthorization).toEqual([
+      "Bearer revoked-desktop-token",
+      "Bearer fresh-desktop-token",
+    ]);
+  });
 });

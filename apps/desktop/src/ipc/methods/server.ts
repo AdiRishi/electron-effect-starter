@@ -23,10 +23,14 @@ export const getLocalServerUrl = DesktopIpc.makeIpcMethod({
 
 export const getLocalAuthToken = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_LOCAL_AUTH_TOKEN_CHANNEL,
-  payload: Schema.Void,
+  payload: Schema.UndefinedOr(
+    Schema.Struct({
+      forceRefresh: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   result: DesktopLocalAuthBootstrapResult,
-  handler: Effect.fn("desktop.ipc.server.getLocalAuthToken")(function* () {
+  handler: Effect.fn("desktop.ipc.server.getLocalAuthToken")(function* (input) {
     const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-    return yield* auth.getBearerSession;
+    return yield* auth.getBearerSession(input);
   }),
 });

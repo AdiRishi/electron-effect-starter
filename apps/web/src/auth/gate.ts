@@ -70,7 +70,12 @@ export async function resolveAppSession(): Promise<AppSession> {
     backend,
     Effect.gen(function* () {
       // A stale link opened in a browser that is already signed in still lands in the app.
-      const session = yield* retryWhileServerStarts(fetchAuthSessionState(httpBaseUrl));
+      let session = yield* retryWhileServerStarts(fetchAuthSessionState(httpBaseUrl));
+      if (!session.authenticated && backend.desktop) {
+        // The cached desktop bearer session may have been revoked from another window; mint a fresh one.
+        yield* backend.auth.refreshBearerToken;
+        session = yield* retryWhileServerStarts(fetchAuthSessionState(httpBaseUrl));
+      }
       if (!session.authenticated) {
         return { status: "signed-out", httpBaseUrl, error: exchangeError } as const;
       }

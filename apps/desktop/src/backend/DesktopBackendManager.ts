@@ -208,12 +208,6 @@ export interface DesktopBackendSnapshot {
   readonly restartScheduled: boolean;
 }
 
-export interface BackendStartupFailure {
-  readonly reason: string;
-  /** Tail of the last run's stdout and stderr. */
-  readonly output: string;
-}
-
 export interface DesktopBackendInstance {
   readonly start: Effect.Effect<void>;
   /** Starts again only when the manager gave up after repeated failed starts. */
@@ -234,7 +228,7 @@ export interface BackendInstanceSpec {
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onStateDirOwned?: () => Effect.Effect<void>;
   /** Fires once the manager stops restarting a backend that keeps failing to start. */
-  readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
+  readonly onStartupFailure?: () => Effect.Effect<void>;
 }
 
 interface ActiveBackendRun {
@@ -781,8 +775,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         reason,
         restarts: STARTUP_FAILURE_RESTART_ATTEMPTS,
       });
-      const output = yield* Ref.get(outputTail);
-      yield* (spec.onStartupFailure?.({ reason, output }) ?? Effect.void).pipe(Effect.ignore);
+      yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
       return;
     }
 

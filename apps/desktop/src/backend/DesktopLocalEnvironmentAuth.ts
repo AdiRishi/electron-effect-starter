@@ -46,10 +46,9 @@ export type DesktopLocalEnvironmentAuthError = typeof DesktopLocalEnvironmentAut
 export class DesktopLocalEnvironmentAuth extends Context.Service<
   DesktopLocalEnvironmentAuth,
   {
-    readonly getBearerSession: Effect.Effect<
-      DesktopLocalAuthBootstrapResult,
-      DesktopLocalEnvironmentAuthError
-    >;
+    readonly getBearerSession: (options?: {
+      readonly forceRefresh?: boolean;
+    }) => Effect.Effect<DesktopLocalAuthBootstrapResult, DesktopLocalEnvironmentAuthError>;
   }
 >()("@starter/desktop/backend/DesktopLocalEnvironmentAuth") {}
 
@@ -120,23 +119,26 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const getBearerSession = mutex
-    .withPermits(1)(
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const cached = yield* Ref.get(sessionRef);
-        if (
-          Option.isSome(cached) &&
-          cached.value.expiresAtMs - Duration.toMillis(SESSION_REFRESH_MARGIN) > now
-        ) {
-          return cached.value.result;
-        }
-        const session = yield* mint;
-        yield* Ref.set(sessionRef, Option.some(session));
-        return session.result;
-      }),
-    )
-    .pipe(Effect.withSpan("DesktopLocalEnvironmentAuth.getBearerSession"));
+  const getBearerSession = (options?: { readonly forceRefresh?: boolean }) =>
+    mutex
+      .withPermits(1)(
+        Effect.gen(function* () {
+          if (options?.forceRefresh !== true) {
+            const now = yield* Clock.currentTimeMillis;
+            const cached = yield* Ref.get(sessionRef);
+            if (
+              Option.isSome(cached) &&
+              cached.value.expiresAtMs - Duration.toMillis(SESSION_REFRESH_MARGIN) > now
+            ) {
+              return cached.value.result;
+            }
+          }
+          const session = yield* mint;
+          yield* Ref.set(sessionRef, Option.some(session));
+          return session.result;
+        }),
+      )
+      .pipe(Effect.withSpan("DesktopLocalEnvironmentAuth.getBearerSession"));
 
   return DesktopLocalEnvironmentAuth.of({ getBearerSession });
 });

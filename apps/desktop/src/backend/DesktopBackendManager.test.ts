@@ -293,7 +293,7 @@ describe("DesktopBackendManager", () => {
     Effect.gen(function* () {
       const spawns = yield* Ref.make(0);
       const firstCrash = yield* Deferred.make<void>();
-      const failure = yield* Deferred.make<DesktopBackendManager.BackendStartupFailure>();
+      const failure = yield* Deferred.make<void>();
       const instance = yield* makeTestInstance({
         spawn: () =>
           Effect.gen(function* () {
@@ -305,8 +305,7 @@ describe("DesktopBackendManager", () => {
         // The manager records a crash's output before it schedules the restart.
         persistFailure: Deferred.succeed(firstCrash, undefined).pipe(Effect.asVoid),
         spec: {
-          onStartupFailure: (startupFailure) =>
-            Deferred.succeed(failure, startupFailure).pipe(Effect.asVoid),
+          onStartupFailure: () => Deferred.succeed(failure, undefined).pipe(Effect.asVoid),
         },
       });
 
@@ -328,10 +327,10 @@ describe("DesktopBackendManager", () => {
       yield* TestClock.adjust(Duration.seconds(2));
       assert.strictEqual(yield* Ref.get(spawns), 4);
 
-      const reported = yield* Deferred.await(failure);
+      yield* Deferred.await(failure);
       const notReady = yield* Fiber.join(waiting);
       assert.strictEqual(notReady.reason, "startup-failed");
-      assert.strictEqual(notReady.detail, reported.reason);
+      assert.isDefined(notReady.detail);
       const snapshot = yield* instance.snapshot;
       assert.isFalse(snapshot.desiredRunning);
       assert.isFalse(snapshot.restartScheduled);

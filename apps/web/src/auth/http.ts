@@ -29,7 +29,9 @@ class PairingTokenRejectedError extends Schema.TaggedError<
 export async function exchangePairingToken(httpBaseUrl: string, credential: string) {
   await runBackend(
     { httpBaseUrl, auth: cookieAuth, desktop: false },
-    retryWhileServerStarts(bootstrapAuthSession(httpBaseUrl, { credential })).pipe(
+    retryWhileServerStarts(bootstrapAuthSession(httpBaseUrl, { credential }), {
+      retryOnTimeout: false,
+    }).pipe(
       Effect.catchTags({
         EnvironmentAuthInvalidError: () => Effect.fail(new PairingTokenRejectedError()),
         EnvironmentHttpBadRequestError: () => Effect.fail(new PairingTokenRejectedError()),

@@ -62,7 +62,9 @@ export type DesktopMenuAction = typeof DesktopMenuAction.Type;
 export interface DesktopBridge {
   readonly getAppInfo: () => Promise<DesktopAppInfo>;
   readonly getLocalServerUrl: () => Promise<string>;
-  readonly getLocalAuthToken: () => Promise<DesktopLocalAuthBootstrapResult>;
+  readonly getLocalAuthToken: (options?: {
+    readonly forceRefresh?: boolean;
+  }) => Promise<DesktopLocalAuthBootstrapResult>;
   readonly openExternal: (url: string) => Promise<boolean>;
   readonly getTheme: () => Promise<DesktopThemePreference>;
   readonly setTheme: (theme: DesktopThemePreference) => Promise<void>;

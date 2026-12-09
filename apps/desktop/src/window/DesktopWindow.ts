@@ -508,8 +508,8 @@ const make = Effect.gen(function* () {
 
   return DesktopWindow.of({
     ensureMain,
-    // The renderer waits for the backend itself and reports a failed start, so a window can
-    // open whatever state the backend is in.
+    // Wait until bootstrap has registered the protocol, IPC handlers, and requested backend start.
+    // After that, the renderer waits for readiness itself and shows startup failures.
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
       const existingWindow = yield* electronWindow.currentMainOrFirst;
@@ -517,6 +517,7 @@ const make = Effect.gen(function* () {
         yield* electronWindow.reveal(existingWindow.value);
         return;
       }
+      if (!(yield* Ref.get(desktopState.backendStarted))) return;
       yield* ensureMain;
     }).pipe(Effect.withSpan("DesktopWindow.activate")),
     handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (httpBaseUrl) {
