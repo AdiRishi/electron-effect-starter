@@ -8,7 +8,7 @@ import * as HostProcess from "./HostProcess.ts";
 import { resolveSymlinkTarget } from "./symlink.ts";
 
 /** Windows open-file locks block renames; the same codes can mean permanent denial, so bound retries. */
-export const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
+const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
   const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
   return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 };

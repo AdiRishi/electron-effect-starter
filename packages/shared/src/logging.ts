@@ -7,34 +7,34 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
-export interface RotatingFileSinkOptions {
+interface RotatingFileSinkOptions {
   readonly filePath: string;
   readonly maxBytes: number;
   readonly maxFiles: number;
   readonly throwOnError?: boolean;
 }
 
-export class RotatingFileSinkConfigurationError extends Schema.TaggedError<RotatingFileSinkConfigurationError>()(
-  "RotatingFileSinkConfigurationError",
-  {
-    option: Schema.Literals(["maxBytes", "maxFiles"]),
-    received: Schema.Number,
-    minimum: Schema.Number,
-  },
-) {
+export class RotatingFileSinkConfigurationError extends Schema.TaggedError<
+  RotatingFileSinkConfigurationError,
+  { readonly brand: unique symbol }
+>()("RotatingFileSinkConfigurationError", {
+  option: Schema.Literals(["maxBytes", "maxFiles"]),
+  received: Schema.Number,
+  minimum: Schema.Number,
+}) {
   override get message(): string {
     return `${this.option} must be >= ${this.minimum} (received ${this.received})`;
   }
 }
 
-export class RotatingFileSinkError extends Schema.TaggedError<RotatingFileSinkError>()(
-  "RotatingFileSinkError",
-  {
-    operation: Schema.Literals(["initialize", "read", "write", "rotate", "prune"]),
-    filePath: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class RotatingFileSinkError extends Schema.TaggedError<
+  RotatingFileSinkError,
+  { readonly brand: unique symbol }
+>()("RotatingFileSinkError", {
+  operation: Schema.Literals(["initialize", "read", "write", "rotate", "prune"]),
+  filePath: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Failed to ${this.operation} rotating log file ${this.filePath}`;
   }
@@ -61,15 +61,6 @@ const decodeRotationPlan = Schema.decodeUnknownEffect(RotationPlan);
 const encodeRotationPlan = Schema.encodeEffect(RotationPlan);
 
 const ROTATION_SUFFIX = ".rotating";
-
-export function rotationSidecarBase(fileName: string): string | undefined {
-  const index = fileName.lastIndexOf(ROTATION_SUFFIX);
-  if (index < 0) return undefined;
-  const suffix = fileName.slice(index + ROTATION_SUFFIX.length);
-  if (suffix === "" || suffix === ".oldest" || suffix === ".json" || suffix === ".json.tmp") {
-    return fileName.slice(0, index);
-  }
-}
 
 function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: number) {
   const backup = (index: number) => `${filePath}.${index}`;
