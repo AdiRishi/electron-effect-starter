@@ -111,18 +111,11 @@ try {
       .waitFor({ timeout: STEP_TIMEOUT_MS });
   } catch (error) {
     NodeFS.mkdirSync(artifactsDir, { recursive: true });
-    await Promise.all(
-      context
-        .pages()
-        .map((open, index) =>
-          open
-            .screenshot({
-              path: NodePath.join(artifactsDir, `window-${index}.png`),
-              timeout: 10_000,
-            })
-            .catch(() => {}),
-        ),
-    );
+    for (const [index, open] of context.pages().entries()) {
+      await open
+        .screenshot({ path: NodePath.join(artifactsDir, `window-${index}.png`), timeout: 10_000 })
+        .catch(() => {});
+    }
     throw error;
   }
   console.log("Desktop launch check passed: the app opened and saved a note.");
