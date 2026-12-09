@@ -13,7 +13,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
-export class DesktopApplicationMenuActionError extends Schema.TaggedError<
+class DesktopApplicationMenuActionError extends Schema.TaggedError<
   DesktopApplicationMenuActionError,
   { readonly brand: unique symbol }
 >()("DesktopApplicationMenuActionError", {

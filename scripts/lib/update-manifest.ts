@@ -24,7 +24,7 @@ export interface UpdateManifest {
   readonly extras: Readonly<Record<string, UpdateManifestScalar>>;
 }
 
-export class UpdateManifestError extends Schema.TaggedError<
+class UpdateManifestError extends Schema.TaggedError<
   UpdateManifestError,
   { readonly brand: unique symbol }
 >()("UpdateManifestError", {

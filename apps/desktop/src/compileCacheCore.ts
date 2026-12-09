@@ -11,7 +11,7 @@ const PREPARED_CACHE_DIRECTORY = "server-compile-cache";
 const PREPARED_MODULE_PATTERN = /^(app|server)\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/;
 const CACHE_FILE_PATTERN = /^[a-f0-9]{8}$/;
 
-export const runtimeIdentity = () =>
+const runtimeIdentity = () =>
   [
     process.versions.electron,
     process.version,
@@ -22,7 +22,7 @@ export const runtimeIdentity = () =>
 
 // Node 24's portable key is CRC32 of the one-byte ESM type followed by the relative filename.
 // Generation verifies this against files produced by the packaged engine before shipping them.
-export const cacheKey = (active: string, filename: string) =>
+const cacheKey = (active: string, filename: string) =>
   NodeZlib.crc32(NodePath.relative(active, filename), NodeZlib.crc32(Buffer.from([1])))
     .toString(16)
     .padStart(8, "0");
@@ -68,7 +68,7 @@ function readPreparedManifest(prepared: string, runtime: string): PreparedManife
   return entries;
 }
 
-export function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
+function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
   try {
     const entries = readPreparedManifest(prepared, runtime);
     if (entries === null) return false;

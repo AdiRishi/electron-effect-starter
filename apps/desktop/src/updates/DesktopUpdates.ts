@@ -81,7 +81,7 @@ const {
 } = DesktopObservability.makeComponentLogger("desktop-updater");
 
 /** First line only, with URLs and credentials removed: updater errors can echo signed feed URLs. */
-export function redactUpdateErrorMessage(message: string): string {
+function redactUpdateErrorMessage(message: string): string {
   return (message.split(/[\r\n]/, 1)[0] ?? "")
     .replace(/\b(?:https?|file):\/\/[^\s"'<>]+/gi, "[redacted URL]")
     .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[redacted credential]")
@@ -102,7 +102,7 @@ const describeCause = (cause: unknown): string =>
   );
 
 /** Why automatic updates cannot run in this build, or null when they can. */
-export function getAutoUpdateDisabledReason(args: {
+function getAutoUpdateDisabledReason(args: {
   readonly isDevelopment: boolean;
   readonly isPackaged: boolean;
   readonly platform: NodeJS.Platform;

@@ -21,7 +21,7 @@ import * as DesktopState from "./DesktopState.ts";
 
 // Longer than a backend's stop budget (SIGTERM, 5 s grace, SIGKILL, 1 s wait), so a double
 // Cmd-Q at the start of a normal quit cannot cut the backend stop short and orphan it.
-export const SHUTDOWN_STALL_THRESHOLD = Duration.seconds(10);
+const SHUTDOWN_STALL_THRESHOLD = Duration.seconds(10);
 
 type DesktopLifecycleRegistrationServices =
   | DesktopEnvironment.DesktopEnvironment

@@ -2,6 +2,7 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig, mergeConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
+import { TEST_EXCLUDE } from "../../vitest.config.ts";
 import viteConfig from "./vite.config.ts";
 
 // Playwright emulates the OS color scheme for the whole page, including the test iframe.
@@ -22,7 +23,7 @@ export default mergeConfig(
           test: {
             name: "unit",
             include: ["src/**/*.test.{ts,tsx}"],
-            exclude: ["src/**/*.browser.test.{ts,tsx}"],
+            exclude: [...TEST_EXCLUDE, "src/**/*.browser.test.{ts,tsx}"],
             environment: "node",
           },
         },
@@ -34,6 +35,7 @@ export default mergeConfig(
           test: {
             name: "browser",
             include: ["src/**/*.browser.test.{ts,tsx}"],
+            exclude: TEST_EXCLUDE,
             setupFiles: ["./test/browserSetup.tsx"],
             browser: {
               enabled: true,

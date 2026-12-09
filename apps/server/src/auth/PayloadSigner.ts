@@ -4,7 +4,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
 /** HMAC-SHA256 signatures over UTF-8 payloads, as unpadded base64url. */
-export interface PayloadSigner {
+interface PayloadSigner {
   readonly sign: (payload: string) => Effect.Effect<string>;
   readonly verify: (payload: string, signature: string) => Effect.Effect<boolean>;
 }

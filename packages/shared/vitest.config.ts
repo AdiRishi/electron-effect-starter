@@ -1,8 +1,5 @@
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
-  test: {
-    environment: "node",
-    setupFiles: ["./src/testing/longTempDir.ts", "./src/testing/starterEnv.ts"],
-  },
-});
+import { sharedTestConfig } from "../../vitest.config.ts";
+
+export default defineConfig({ test: sharedTestConfig });

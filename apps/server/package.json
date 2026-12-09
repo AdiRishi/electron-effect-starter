@@ -12,16 +12,13 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
-    "@effect/platform-node-shared": "catalog:",
     "@starter/contracts": "workspace:*",
     "@starter/shared": "workspace:*",
-    "effect": "catalog:",
-    "ws": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "@types/ws": "catalog:",
     "tsdown": "catalog:",
     "vitest": "catalog:"
   }

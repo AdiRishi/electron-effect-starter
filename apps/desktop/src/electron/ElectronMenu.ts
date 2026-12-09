@@ -11,7 +11,7 @@ export interface ElectronMenuPopupInput {
   readonly frame?: Electron.WebFrameMain;
 }
 
-export class ElectronMenuOperationError extends Schema.TaggedError<
+class ElectronMenuOperationError extends Schema.TaggedError<
   ElectronMenuOperationError,
   { readonly brand: unique symbol }
 >()("ElectronMenuOperationError", {

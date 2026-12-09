@@ -23,7 +23,7 @@ const DeclaredEnvironmentHttpError = Schema.Union([
 type DeclaredEnvironmentHttpError = typeof DeclaredEnvironmentHttpError.Type;
 const isDeclaredEnvironmentHttpError = Schema.is(DeclaredEnvironmentHttpError);
 
-export class EnvironmentHttpFetchError extends Schema.TaggedError<
+class EnvironmentHttpFetchError extends Schema.TaggedError<
   EnvironmentHttpFetchError,
   { readonly brand: unique symbol }
 >()("EnvironmentHttpFetchError", { requestUrl: Schema.String, cause: Schema.Defect() }) {
@@ -32,7 +32,7 @@ export class EnvironmentHttpFetchError extends Schema.TaggedError<
   }
 }
 
-export class EnvironmentHttpInvalidResponseError extends Schema.TaggedError<
+class EnvironmentHttpInvalidResponseError extends Schema.TaggedError<
   EnvironmentHttpInvalidResponseError,
   { readonly brand: unique symbol }
 >()("EnvironmentHttpInvalidResponseError", { requestUrl: Schema.String, cause: Schema.Defect() }) {
@@ -41,7 +41,7 @@ export class EnvironmentHttpInvalidResponseError extends Schema.TaggedError<
   }
 }
 
-export class EnvironmentHttpStatusError extends Schema.TaggedError<
+class EnvironmentHttpStatusError extends Schema.TaggedError<
   EnvironmentHttpStatusError,
   { readonly brand: unique symbol }
 >()("EnvironmentHttpStatusError", { requestUrl: Schema.String, status: Schema.Number }) {
@@ -50,7 +50,7 @@ export class EnvironmentHttpStatusError extends Schema.TaggedError<
   }
 }
 
-export class EnvironmentHttpTimeoutError extends Schema.TaggedError<
+class EnvironmentHttpTimeoutError extends Schema.TaggedError<
   EnvironmentHttpTimeoutError,
   { readonly brand: unique symbol }
 >()("EnvironmentHttpTimeoutError", { requestUrl: Schema.String, timeoutMs: Schema.Number }) {

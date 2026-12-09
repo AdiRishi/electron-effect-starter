@@ -25,7 +25,7 @@ const AuthPairingLinkRow = Schema.Struct({
 });
 export type AuthPairingLinkRecord = typeof AuthPairingLinkRow.Type;
 
-export type CreateAuthPairingLinkInput = Omit<AuthPairingLinkRecord, "consumedAt" | "revokedAt">;
+type CreateAuthPairingLinkInput = Omit<AuthPairingLinkRecord, "consumedAt" | "revokedAt">;
 
 const CredentialAt = Schema.Struct({ credential: Schema.String, at: Schema.DateTimeUtcFromString });
 const At = Schema.Struct({ at: Schema.DateTimeUtcFromString });

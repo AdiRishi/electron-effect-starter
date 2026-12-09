@@ -30,7 +30,7 @@ export default defineRule({
           context.report({
             node: attribute,
             message:
-              "Do not use the native title attribute as a tooltip. Use Tooltip + TooltipTrigger + TooltipPopup from components/ui/tooltip.",
+              "Do not use the native title attribute as a tooltip. Use Tooltip, TooltipTrigger and TooltipContent from @ui-sdk/react/tooltip.",
           });
         }
       },

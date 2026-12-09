@@ -53,9 +53,9 @@ const { logWarning: logBackendProcessWarning } =
 const { logWarning: logBackendWarning, logError: logBackendError } =
   DesktopObservability.makeComponentLogger("desktop-backend");
 
-export type BackendProcessOutputStream = "stdout" | "stderr";
+type BackendProcessOutputStream = "stdout" | "stderr";
 
-export interface BackendProcessContext {
+interface BackendProcessContext {
   readonly executablePath: string;
   readonly entryPath: string;
   readonly cwd: string;
@@ -63,7 +63,7 @@ export interface BackendProcessContext {
 }
 
 /** One readiness request and the test its answer must pass to count as this launch's backend. */
-export interface BackendReadinessProbe {
+interface BackendReadinessProbe {
   readonly path: string;
   readonly accept: (body: string) => Effect.Effect<boolean>;
 }
@@ -77,7 +77,7 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
 }
 
 /** Written by the server as JSON lines on `bootstrap.controlFd`. */
-export const DesktopBackendControlMessage = Schema.Struct({
+const DesktopBackendControlMessage = Schema.Struct({
   type: Schema.Literal("serverReady"),
 });
 
@@ -93,7 +93,7 @@ const backendProcessContextSchema = {
   httpBaseUrl: Schema.URL,
 };
 
-export class BackendReadinessTimeoutError extends Schema.TaggedError<
+class BackendReadinessTimeoutError extends Schema.TaggedError<
   BackendReadinessTimeoutError,
   { readonly brand: unique symbol }
 >()("BackendReadinessTimeoutError", {
@@ -126,7 +126,7 @@ export class DesktopBackendNotReadyError extends Schema.TaggedError<
   }
 }
 
-export class BackendProcessBootstrapEncodeError extends Schema.TaggedError<
+class BackendProcessBootstrapEncodeError extends Schema.TaggedError<
   BackendProcessBootstrapEncodeError,
   { readonly brand: unique symbol }
 >()("BackendProcessBootstrapEncodeError", {
@@ -138,7 +138,7 @@ export class BackendProcessBootstrapEncodeError extends Schema.TaggedError<
   }
 }
 
-export class BackendProcessSpawnError extends Schema.TaggedError<
+class BackendProcessSpawnError extends Schema.TaggedError<
   BackendProcessSpawnError,
   { readonly brand: unique symbol }
 >()("BackendProcessSpawnError", {
@@ -150,7 +150,7 @@ export class BackendProcessSpawnError extends Schema.TaggedError<
   }
 }
 
-export class BackendProcessOutputReadError extends Schema.TaggedError<
+class BackendProcessOutputReadError extends Schema.TaggedError<
   BackendProcessOutputReadError,
   { readonly brand: unique symbol }
 >()("BackendProcessOutputReadError", {
@@ -164,7 +164,7 @@ export class BackendProcessOutputReadError extends Schema.TaggedError<
   }
 }
 
-export class BackendProcessExitStatusError extends Schema.TaggedError<
+class BackendProcessExitStatusError extends Schema.TaggedError<
   BackendProcessExitStatusError,
   { readonly brand: unique symbol }
 >()("BackendProcessExitStatusError", {
@@ -351,7 +351,7 @@ const decodeControlLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopBackendControlMessage),
 );
 
-export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
+const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   options: RunBackendProcessOptions,
 ): Effect.fn.Return<
   BackendProcessExit,

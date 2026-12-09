@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { decodeJsonResult } from "@starter/shared/schemaJson";
 import * as HostProcess from "@starter/shared/HostProcess";
 
-export class BootstrapFdStatError extends Schema.TaggedError<
+class BootstrapFdStatError extends Schema.TaggedError<
   BootstrapFdStatError,
   { readonly brand: unique symbol }
 >()("BootstrapFdStatError", {
@@ -24,7 +24,7 @@ export class BootstrapFdStatError extends Schema.TaggedError<
   }
 }
 
-export class BootstrapInputStreamOpenError extends Schema.TaggedError<
+class BootstrapInputStreamOpenError extends Schema.TaggedError<
   BootstrapInputStreamOpenError,
   { readonly brand: unique symbol }
 >()("BootstrapInputStreamOpenError", {

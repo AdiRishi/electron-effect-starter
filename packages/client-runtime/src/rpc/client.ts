@@ -36,7 +36,7 @@ type StreamOf<Tag extends EnvironmentStreamRpcTag> = Extract<
   Stream.Stream<unknown, unknown, unknown>
 >;
 
-export type EnvironmentRpcTag = Rpc.Tag<WsRpcs>;
+type EnvironmentRpcTag = Rpc.Tag<WsRpcs>;
 export type EnvironmentStreamRpcTag = Rpc.Tag<StreamRpc<WsRpcs>>;
 export type EnvironmentUnaryRpcTag = Exclude<EnvironmentRpcTag, EnvironmentStreamRpcTag>;
 export type EnvironmentRpcInput<Tag extends EnvironmentRpcTag> = Parameters<RpcMethod<Tag>>[0];

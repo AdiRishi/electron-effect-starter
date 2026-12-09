@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 
-export class ServerEnvironmentIdError extends Schema.TaggedError<
+class ServerEnvironmentIdError extends Schema.TaggedError<
   ServerEnvironmentIdError,
   { readonly brand: unique symbol }
 >()("ServerEnvironmentIdError", { environmentIdPath: Schema.String, cause: Schema.Defect() }) {

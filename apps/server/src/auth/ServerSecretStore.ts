@@ -10,7 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 
-export class SecretStoreError extends Schema.TaggedError<
+class SecretStoreError extends Schema.TaggedError<
   SecretStoreError,
   { readonly brand: unique symbol }
 >()("SecretStoreError", {

@@ -16,7 +16,7 @@ function summarizeSchemaIssue(issue: SchemaIssue.Issue): string {
   }
 }
 
-export class PersistenceSqlError extends Schema.TaggedError<
+class PersistenceSqlError extends Schema.TaggedError<
   PersistenceSqlError,
   { readonly brand: unique symbol }
 >()("PersistenceSqlError", {
@@ -31,7 +31,7 @@ export class PersistenceSqlError extends Schema.TaggedError<
   }
 }
 
-export class PersistenceDecodeError extends Schema.TaggedError<
+class PersistenceDecodeError extends Schema.TaggedError<
   PersistenceDecodeError,
   { readonly brand: unique symbol }
 >()("PersistenceDecodeError", {

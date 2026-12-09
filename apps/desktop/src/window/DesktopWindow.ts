@@ -96,7 +96,7 @@ function displayMatching(
 }
 
 /** Normal bounds of a maximized window can sit on, or straddle into, another display than the window. */
-export function normalBoundsOnWindowDisplay(
+function normalBoundsOnWindowDisplay(
   normalBounds: DisplayBounds,
   windowBounds: DisplayBounds,
   displays: ReadonlyArray<DisplayBounds>,

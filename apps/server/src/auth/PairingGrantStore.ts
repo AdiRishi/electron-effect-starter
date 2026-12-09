@@ -21,7 +21,7 @@ import type * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
-export interface BootstrapGrant {
+interface BootstrapGrant {
   readonly method: AuthBootstrapMethod;
   readonly role: AuthSessionRole;
   readonly scopes: AuthScopes;
@@ -37,11 +37,11 @@ export interface IssuedPairingCredential {
   readonly expiresAt: DateTime.Utc;
 }
 
-export type PairingLinkChange =
+type PairingLinkChange =
   | { readonly type: "pairingLinkUpserted"; readonly pairingLink: AuthPairingLink }
   | { readonly type: "pairingLinkRemoved"; readonly id: string };
 
-export class BootstrapCredentialInvalidError extends Schema.TaggedError<
+class BootstrapCredentialInvalidError extends Schema.TaggedError<
   BootstrapCredentialInvalidError,
   { readonly brand: unique symbol }
 >()("BootstrapCredentialInvalidError", {
@@ -52,7 +52,7 @@ export class BootstrapCredentialInvalidError extends Schema.TaggedError<
   }
 }
 
-export class PairingGrantStoreError extends Schema.TaggedError<
+class PairingGrantStoreError extends Schema.TaggedError<
   PairingGrantStoreError,
   { readonly brand: unique symbol }
 >()("PairingGrantStoreError", { operation: Schema.String, cause: Schema.Defect() }) {

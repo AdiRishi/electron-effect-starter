@@ -17,7 +17,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
 });
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 
-export class ServerRuntimeStateError extends Schema.TaggedError<
+class ServerRuntimeStateError extends Schema.TaggedError<
   ServerRuntimeStateError,
   { readonly brand: unique symbol }
 >()("ServerRuntimeStateError", {

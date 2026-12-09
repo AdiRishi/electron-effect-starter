@@ -26,7 +26,7 @@ import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 
-export class EnvironmentAuthCredentialError extends Schema.TaggedError<
+class EnvironmentAuthCredentialError extends Schema.TaggedError<
   EnvironmentAuthCredentialError,
   { readonly brand: unique symbol }
 >()("EnvironmentAuthCredentialError", {
@@ -47,7 +47,7 @@ export class EnvironmentAuthInternalError extends Schema.TaggedError<
 }
 
 /** The requested scopes exceed what the caller holds. */
-export class EnvironmentAuthScopeError extends Schema.TaggedError<
+class EnvironmentAuthScopeError extends Schema.TaggedError<
   EnvironmentAuthScopeError,
   { readonly brand: unique symbol }
 >()("EnvironmentAuthScopeError", { requiredScope: Schema.Literals(ALL_AUTH_SCOPES) }) {

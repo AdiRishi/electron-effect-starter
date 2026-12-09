@@ -28,7 +28,7 @@ const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 // Re-mint before expiry so the renderer never receives a token about to lapse.
 const SESSION_REFRESH_MARGIN = Duration.minutes(5);
 
-export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<
+class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<
   DesktopLocalEnvironmentAuthSessionBootstrapError,
   { readonly brand: unique symbol }
 >()("DesktopLocalEnvironmentAuthSessionBootstrapError", { cause: Schema.Defect() }) {

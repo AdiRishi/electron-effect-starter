@@ -14,7 +14,7 @@ import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
-export class ServerOwnsDatabaseError extends Schema.TaggedError<
+class ServerOwnsDatabaseError extends Schema.TaggedError<
   ServerOwnsDatabaseError,
   { readonly brand: unique symbol }
 >()("ServerOwnsDatabaseError", { stateDir: Schema.String }) {

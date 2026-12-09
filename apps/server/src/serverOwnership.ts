@@ -31,7 +31,7 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<
   }
 }
 
-export class ServerOwnershipError extends Schema.TaggedError<
+class ServerOwnershipError extends Schema.TaggedError<
   ServerOwnershipError,
   { readonly brand: unique symbol }
 >()("ServerOwnershipError", { stateDir: Schema.String, cause: Schema.Defect() }) {

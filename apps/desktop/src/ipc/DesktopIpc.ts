@@ -12,7 +12,7 @@ export interface DesktopIpcInvokeEvent {
   readonly senderFrame?: unknown;
 }
 
-export type DesktopIpcSenderGuard = (event: DesktopIpcInvokeEvent) => Effect.Effect<boolean>;
+type DesktopIpcSenderGuard = (event: DesktopIpcInvokeEvent) => Effect.Effect<boolean>;
 
 export type DesktopIpcHandleListener = (
   event: DesktopIpcInvokeEvent,
@@ -36,7 +36,7 @@ export class DesktopIpcRegistrationError extends Schema.TaggedError<
   }
 }
 
-export class DesktopIpcUnregistrationError extends Schema.TaggedError<
+class DesktopIpcUnregistrationError extends Schema.TaggedError<
   DesktopIpcUnregistrationError,
   { readonly brand: unique symbol }
 >()("DesktopIpcUnregistrationError", {
@@ -48,7 +48,7 @@ export class DesktopIpcUnregistrationError extends Schema.TaggedError<
   }
 }
 
-export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<
+class DesktopIpcUntrustedSenderError extends Schema.TaggedError<
   DesktopIpcUntrustedSenderError,
   { readonly brand: unique symbol }
 >()("DesktopIpcUntrustedSenderError", { channel: Schema.String }) {
@@ -57,11 +57,8 @@ export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<
   }
 }
 
-export const DesktopIpcError = Schema.Union([
-  DesktopIpcRegistrationError,
-  DesktopIpcUnregistrationError,
-]);
-export type DesktopIpcError = typeof DesktopIpcError.Type;
+const DesktopIpcError = Schema.Union([DesktopIpcRegistrationError, DesktopIpcUnregistrationError]);
+type DesktopIpcError = typeof DesktopIpcError.Type;
 
 export interface DesktopIpcMethod<E, R> {
   readonly channel: string;

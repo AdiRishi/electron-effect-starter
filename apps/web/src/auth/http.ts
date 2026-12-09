@@ -16,7 +16,7 @@ import {
   runBackend,
 } from "../connection/backend.ts";
 
-export class PairingTokenRejectedError extends Schema.TaggedError<
+class PairingTokenRejectedError extends Schema.TaggedError<
   PairingTokenRejectedError,
   { readonly brand: unique symbol }
 >()("PairingTokenRejectedError", {}) {
@@ -49,7 +49,7 @@ export async function signOut(backend: Backend) {
 }
 
 /** The server's pairing URL format: the token rides in the fragment, which never reaches server logs. */
-export function pairingUrl(httpBaseUrl: string, credential: string): string {
+function pairingUrl(httpBaseUrl: string, credential: string): string {
   const url = new URL(httpBaseUrl);
   url.pathname = "/pair";
   url.search = "";

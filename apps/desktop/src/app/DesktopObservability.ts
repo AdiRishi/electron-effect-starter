@@ -11,12 +11,12 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
-export const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
-export const DESKTOP_LOG_FILE_MAX_FILES = 10;
+const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
+const DESKTOP_LOG_FILE_MAX_FILES = 10;
 const BACKEND_OUTPUT_BUFFER_MAX_BYTES = 1024 * 1024;
 const BACKEND_OUTPUT_BUFFER_MAX_CHUNKS = 256;
 
-export type DesktopLogAnnotations = Record<string, unknown>;
+type DesktopLogAnnotations = Record<string, unknown>;
 
 export interface DesktopComponentLogger {
   readonly annotate: <A, E, R>(
@@ -68,7 +68,7 @@ interface BufferedOutputChunk {
   readonly offset: number;
 }
 
-export interface BackendOutputSession {
+interface BackendOutputSession {
   readonly runId: string;
   readonly startDetails: string;
   readonly chunks: ReadonlyArray<BufferedOutputChunk>;
@@ -77,7 +77,7 @@ export interface BackendOutputSession {
   readonly orphanBytes: Readonly<Record<OutputStream, number>>;
 }
 
-export function appendBoundedOutputChunk(
+function appendBoundedOutputChunk(
   session: BackendOutputSession,
   stream: OutputStream,
   chunk: Uint8Array,

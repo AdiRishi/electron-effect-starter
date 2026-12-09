@@ -44,12 +44,12 @@ export interface VerifiedSession {
   readonly expiresAt: DateTime.Utc;
 }
 
-export type SessionChange =
+type SessionChange =
   | { readonly type: "clientUpserted"; readonly clientSession: AuthClientSession }
   | { readonly type: "clientRemoved"; readonly sessionId: AuthSessionId };
 
 /** The presented credential does not name a live session. The reason stays server-side. */
-export class SessionCredentialInvalidError extends Schema.TaggedError<
+class SessionCredentialInvalidError extends Schema.TaggedError<
   SessionCredentialInvalidError,
   { readonly brand: unique symbol }
 >()("SessionCredentialInvalidError", {
@@ -78,8 +78,8 @@ export class SessionStoreError extends Schema.TaggedError<
   }
 }
 
-export const WebSocketTicketAudience = Schema.Literals(["rpc"]);
-export type WebSocketTicketAudience = typeof WebSocketTicketAudience.Type;
+const WebSocketTicketAudience = Schema.Literals(["rpc"]);
+type WebSocketTicketAudience = typeof WebSocketTicketAudience.Type;
 
 export interface SessionStoreShape {
   readonly issue: (input: {
