@@ -22,8 +22,8 @@ describe("redactCredentials", () => {
     },
     {
       name: "a bearer token in a quoted header",
-      input: "authorization: Bearer abc.def-123==",
-      expected: "authorization: Bearer <redacted>",
+      input: "authorization: bearer eyJ2IjoxfQ.c2lnbmF0dXJlLWJ5dGVz==",
+      expected: "authorization: bearer <redacted>",
     },
     {
       name: "a ticket inside JSON-encoded text",
@@ -34,8 +34,10 @@ describe("redactCredentials", () => {
     expect(redactCredentials(input)).toBe(expected);
   });
 
-  it("leaves parameters that only end in a credential name", () => {
-    const text = "GET /api?pageToken=next&subtoken=1";
+  it.each([
+    "GET /api?pageToken=next&subtoken=1",
+    "Failed to create the local desktop bearer session.",
+  ])("leaves %s unchanged", (text) => {
     expect(redactCredentials(text)).toBe(text);
   });
 });

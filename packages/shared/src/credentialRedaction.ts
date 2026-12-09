@@ -8,7 +8,8 @@ const CREDENTIAL_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
     new RegExp(`(^|[?&#"'\\s])(${WS_TICKET_QUERY_PARAM}|token)=[^&#"'\\\\\\s]*`, "g"),
     "$1$2=<redacted>",
   ],
-  [/(Bearer\s+)[\w.~+/=-]+/gi, "$1<redacted>"],
+  // Shorter than any session token, so prose such as "bearer session." stays readable.
+  [/(Bearer\s+)[\w.~+/=-]{20,}/gi, "$1<redacted>"],
 ];
 
 export const redactCredentials = (text: string): string =>
