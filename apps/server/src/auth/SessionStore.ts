@@ -91,6 +91,11 @@ export interface SessionStoreShape {
     readonly ttl?: Duration.Duration;
     /** Revoked in the same transaction that creates the new session. */
     readonly replaceSessionId?: AuthSessionId;
+    /**
+     * Atomically revoke active sessions with the same subject and method
+     * before storing this session.
+     */
+    readonly replaceActiveForSubjectAndMethod?: boolean;
   }) => Effect.Effect<IssuedSession, SessionStoreError>;
   readonly verify: (
     token: string,
@@ -288,18 +293,22 @@ const make = Effect.gen(function* () {
       issuedAt,
       expiresAt,
     };
-    const { replaceSessionId } = input;
     yield* publishLock.withPermits(1)(
       Effect.gen(function* () {
-        if (replaceSessionId === undefined) {
-          yield* sessions.create(record).pipe(Effect.mapError(storeError("issue")));
-        } else if (
-          yield* sessions
-            .createReplacing(record, replaceSessionId)
-            .pipe(Effect.mapError(storeError("issue")))
-        ) {
-          yield* forgetConnections([replaceSessionId]);
-          yield* PubSub.publish(changes, { type: "clientRemoved", sessionId: replaceSessionId });
+        const replacedSessionIds = yield* (
+          input.replaceSessionId !== undefined || input.replaceActiveForSubjectAndMethod
+            ? sessions.createReplacingActive(record, input.replaceSessionId)
+            : sessions.create(record).pipe(Effect.as<ReadonlyArray<AuthSessionId>>([]))
+        ).pipe(Effect.mapError(storeError("issue")));
+        if (replacedSessionIds.length > 0) {
+          yield* forgetConnections(replacedSessionIds);
+          yield* PubSub.publishAll(
+            changes,
+            replacedSessionIds.map((replacedSessionId): SessionChange => ({
+              type: "clientRemoved",
+              sessionId: replacedSessionId,
+            })),
+          );
         }
         yield* publishSessionState(sessionId).pipe(Effect.ignore({ log: true }));
       }),

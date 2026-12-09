@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads the raw upgrade request's headers.
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import {
+  PROTOCOL_VERSION_QUERY_PARAM,
   STARTER_PROTOCOL_VERSION,
   WS_METHODS,
   WS_PATH,
@@ -42,19 +43,14 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import packageJson from "../package.json" with { type: "json" };
 
-/** Optional on the upgrade URL; a client that sends it learns about a mismatch before any RPC. */
-const PROTOCOL_VERSION_QUERY_PARAM = "protocolVersion";
-
 // Default socket-level Defect frames end every pending client request.
 const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
   disableFatalDefects: true,
 } as const;
 
-const hasCompatibleProtocol = (url: URL) => {
-  const presented = url.searchParams.get(PROTOCOL_VERSION_QUERY_PARAM);
-  return presented === null || presented === String(STARTER_PROTOCOL_VERSION);
-};
+const hasCompatibleProtocol = (url: URL) =>
+  url.searchParams.get(PROTOCOL_VERSION_QUERY_PARAM) === String(STARTER_PROTOCOL_VERSION);
 
 /** Ends an RPC call whose storage failed; the failure itself is logged, not sent. */
 class RpcInternalError extends Schema.TaggedError<

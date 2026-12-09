@@ -3,7 +3,9 @@ import {
   AUTH_HTTP_PATHS,
   AuthBootstrapResult,
   AuthPairingLinkResult,
+  AuthPairingLinkRevokeResult,
   AuthSessionStatus,
+  EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
 } from "@starter/contracts";
 import { assert, it } from "@effect/vitest";
@@ -228,5 +230,54 @@ it.live("a pairing link cannot grant a scope its creator lacks", () =>
       escalation,
     );
     assert.strictEqual(error.requiredScope, "app:write");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("a pairing link request with no scopes or a repeated scope is rejected", () =>
+  Effect.gen(function* () {
+    const owner = yield* signInWithBearer(yield* startupCredential);
+
+    const responses = [
+      yield* createPairingLink(owner.authorization, []),
+      yield* createPairingLink(owner.authorization, ["app:read", "app:read"]),
+    ];
+
+    for (const response of responses) {
+      assert.strictEqual(response.status, 400);
+      const error = yield* HttpIncomingMessage.schemaBodyJson(EnvironmentRequestInvalidError)(
+        response,
+      );
+      assert.strictEqual(error.reason, "invalid_scope");
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("revoking a pairing link needs auth:manage and reports whether it revoked one", () =>
+  Effect.gen(function* () {
+    const owner = yield* signInWithBearer(yield* startupCredential);
+    const reader = yield* signInWithBearer(
+      yield* linkCredential(yield* createPairingLink(owner.authorization, ["app:read"])),
+    );
+    const link = yield* HttpIncomingMessage.schemaBodyJson(AuthPairingLinkResult)(
+      yield* createPairingLink(owner.authorization, ["app:read"]),
+    );
+    const revoke = (authorization: string) =>
+      send("POST", AUTH_HTTP_PATHS.revokePairingLink, {
+        headers: { authorization },
+        body: { id: link.id },
+      });
+
+    const refused = yield* revoke(reader.authorization);
+    const first = yield* revoke(owner.authorization);
+    const second = yield* revoke(owner.authorization);
+
+    assert.strictEqual(refused.status, 403);
+    assert.deepStrictEqual(
+      [
+        yield* HttpIncomingMessage.schemaBodyJson(AuthPairingLinkRevokeResult)(first),
+        yield* HttpIncomingMessage.schemaBodyJson(AuthPairingLinkRevokeResult)(second),
+      ],
+      [{ revoked: true }, { revoked: false }],
+    );
   }).pipe(Effect.provide(layer)),
 );

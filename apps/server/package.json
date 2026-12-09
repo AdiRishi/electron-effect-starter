@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch-path=src --watch-path=../../packages/contracts/src --watch-path=../../packages/shared/src src/bin.ts",
+    "dev": "node scripts/dev.ts",
     "start": "node dist/bin.mjs",
     "build": "tsdown",
     "typecheck": "effect-tsgo tsrs --noEmit",

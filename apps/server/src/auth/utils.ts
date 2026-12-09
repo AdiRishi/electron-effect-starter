@@ -42,7 +42,7 @@ function loopbackBindAddress(host: string | undefined): string | undefined {
   return isLoopbackIpAddress(address) ? address : undefined;
 }
 
-export const isRemoteReachableHost = (host: string | undefined): boolean =>
+const isRemoteReachableHost = (host: string | undefined): boolean =>
   loopbackBindAddress(host) === undefined;
 
 const isLoopbackIpAddress = (address: string): boolean =>

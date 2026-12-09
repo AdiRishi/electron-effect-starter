@@ -131,6 +131,28 @@ export const resolveStateLocation = Effect.fn("cli.config.resolveStateLocation")
   return { stateDir, devUrl };
 });
 
+const shellWord = (value: string) =>
+  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/** PowerShell also treats typographic quotes as delimiters; escape them and suppress expansion. */
+const powershellWord = (value: string) =>
+  `"${value
+    .replaceAll("`", "``")
+    .replaceAll("$", "`$")
+    .replace(/["\u201C\u201D\u201E]/g, "$&$&")}"`;
+
+const hostShellWord = (platform: NodeJS.Platform, value: string) =>
+  platform === "win32" ? powershellWord(value) : shellWord(value);
+
+/** No package declares a `starter` bin, so the command runs the entry script this server ran. */
+const resolvePairCommand = Effect.gen(function* () {
+  const platform = yield* HostProcess.Platform;
+  const runtime = hostShellWord(platform, yield* HostProcess.ExecutablePath);
+  const entry = hostShellWord(platform, (yield* HostProcess.Arguments)[1] ?? "");
+  // PowerShell runs a quoted path only through the call operator.
+  return `${platform === "win32" ? `& ${runtime}` : runtime} ${entry} pair`;
+});
+
 const rejectRunningServer = Effect.fn("cli.config.rejectRunningServer")(function* (
   paths: ServerConfig.ServerDerivedPaths,
 ) {
@@ -142,7 +164,7 @@ const rejectRunningServer = Effect.fn("cli.config.rejectRunningServer")(function
     isServerOwnershipHeld(paths.stateDir)
   ) {
     return yield* new CliError.UserError({
-      cause: `A server is already running for ${paths.stateDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). Run \`starter pair\` and open the pairing URL it prints, or stop that server first.`,
+      cause: `A server is already running for ${paths.stateDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). Run \`${yield* resolvePairCommand}\` and open the pairing URL it prints, or stop that server first.`,
     });
   }
 });
@@ -202,7 +224,6 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
     devAllowedOrigins: env.devAllowedOrigins,
     noBrowser,
     startupPresentation,
-    desktopBootstrapToken: bootstrap?.desktopBootstrapToken,
     desktopBootstrapSecret: bootstrap?.desktopBootstrapSecret,
     desktopReadinessSecret: bootstrap?.desktopReadinessSecret,
     controlFd: bootstrap?.controlFd,

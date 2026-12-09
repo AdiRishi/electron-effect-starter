@@ -113,13 +113,14 @@ const SessionIdRow = Schema.Struct({ sessionId: AuthSessionId });
 export interface AuthSessionRepositoryShape {
   readonly create: (record: NewAuthSessionRecord) => Effect.Effect<void, PersistenceError>;
   /**
-   * Revokes `replaceSessionId` and creates `record` in one transaction. True when the replaced
-   * session was still live.
+   * Creates `record` and, in the same transaction, revokes the live sessions with its method that
+   * it replaces: `replaceSessionId`, or else every session with its subject. Returns the revoked
+   * session IDs.
    */
-  readonly createReplacing: (
+  readonly createReplacingActive: (
     record: NewAuthSessionRecord,
-    replaceSessionId: AuthSessionId,
-  ) => Effect.Effect<boolean, PersistenceError>;
+    replaceSessionId: AuthSessionId | undefined,
+  ) => Effect.Effect<ReadonlyArray<AuthSessionId>, PersistenceError>;
   readonly getById: (
     sessionId: AuthSessionId,
   ) => Effect.Effect<Option.Option<AuthSessionRecord>, PersistenceError>;
@@ -209,6 +210,28 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const revokeActiveSessionsForReplacement = SqlSchema.findAll({
+    Request: Schema.Struct({
+      session: AuthSessionRow,
+      revokedAt: Schema.DateTimeUtcFromString,
+      replaceSessionId: Schema.optionalKey(AuthSessionId),
+    }),
+    Result: SessionIdRow,
+    execute: ({ session, revokedAt, replaceSessionId }) => sql`
+      UPDATE auth_sessions
+      SET revoked_at = ${revokedAt}
+      WHERE ${
+        replaceSessionId === undefined
+          ? sql`subject = ${session.subject}`
+          : sql`session_id = ${replaceSessionId}`
+      }
+        AND method = ${session.method}
+        AND revoked_at IS NULL
+        AND expires_at > ${revokedAt}
+      RETURNING session_id AS "sessionId"
+    `,
+  });
+
   const touch = SqlSchema.void({
     Request: SessionAt,
     execute: ({ sessionId, at }) =>
@@ -219,13 +242,21 @@ const make = Effect.gen(function* () {
     create: Effect.fn("AuthSessionRepository.create")((record) =>
       insert(toRow(record)).pipe(Effect.mapError(toPersistenceError("AuthSessions.create"))),
     ),
-    createReplacing: Effect.fn("AuthSessionRepository.createReplacing")(
-      (record, replaceSessionId) =>
-        revokeOne({ sessionId: replaceSessionId, at: record.issuedAt }).pipe(
-          Effect.flatMap((rows) => insert(toRow(record)).pipe(Effect.as(rows.length > 0))),
+    createReplacingActive: Effect.fn("AuthSessionRepository.createReplacingActive")(
+      (record, replaceSessionId) => {
+        const session = toRow(record);
+        return revokeActiveSessionsForReplacement({
+          session,
+          revokedAt: record.issuedAt,
+          ...(replaceSessionId === undefined ? {} : { replaceSessionId }),
+        }).pipe(
+          Effect.flatMap((revokedRows) =>
+            insert(session).pipe(Effect.as(revokedRows.map((row) => row.sessionId))),
+          ),
           sql.withTransaction,
-          Effect.mapError(toPersistenceError("AuthSessions.createReplacing")),
-        ),
+          Effect.mapError(toPersistenceError("AuthSessions.createReplacingActive")),
+        );
+      },
     ),
     getById: Effect.fn("AuthSessionRepository.getById")((sessionId) =>
       findById({ sessionId }).pipe(

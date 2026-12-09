@@ -1,5 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  currentDesktopBootstrapToken,
+} from "@starter/shared/desktopBootstrapToken";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -114,4 +118,24 @@ it.effect("a packaged server's startup link lasts five minutes", () =>
 
     assert.strictEqual(Duration.toMinutes(DateTime.distance(now, startup.expiresAt)), 5);
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect("accepts rotating desktop bootstrap tokens derived from the desktop secret", () =>
+  Effect.gen(function* () {
+    const window = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS;
+
+    yield* TestClock.adjust(Duration.days(5));
+    const now = 5 * 24 * 60 * 60 * 1000;
+    const current = yield* consume(
+      yield* currentDesktopBootstrapToken("desktop-secret", now).pipe(
+        Effect.provide(NodeCrypto.layerMac),
+      ),
+    );
+    assert.strictEqual(current.method, "desktop-bootstrap");
+
+    const staleToken = yield* currentDesktopBootstrapToken("desktop-secret", now - 2 * window).pipe(
+      Effect.provide(NodeCrypto.layerMac),
+    );
+    assert.strictEqual(yield* rejection(staleToken), "unknown");
+  }).pipe(Effect.provide(layer({ desktopBootstrapSecret: "desktop-secret" }))),
 );
