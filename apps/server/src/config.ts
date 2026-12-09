@@ -2,11 +2,19 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as LogLevel from "effect/LogLevel";
+import * as LogLevel from "effect/LogLevel";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import {
+  DEFAULT_SIGNAL_EXPORT,
+  nodeProcessRuntimeAttributes,
+  processServiceInstanceId,
+  type SignalExport,
+} from "@starter/shared/observability";
+import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import packageJson from "../package.json" with { type: "json" };
 
 export const DEFAULT_PORT = 3773;
 
@@ -21,6 +29,7 @@ export interface ServerDerivedPaths {
   readonly dbPath: string;
   readonly logsDir: string;
   readonly serverLogPath: string;
+  readonly serverTracePath: string;
   readonly environmentIdPath: string;
   readonly serverRuntimeStatePath: string;
   readonly secretsDir: string;
@@ -28,6 +37,14 @@ export interface ServerDerivedPaths {
 
 export interface ServerConfigShape extends ServerDerivedPaths {
   readonly logLevel: LogLevel.LogLevel;
+  readonly traceMinLevel: LogLevel.LogLevel;
+  readonly traceTimingEnabled: boolean;
+  readonly traceBatchWindowMs: number;
+  readonly traceMaxBytes: number;
+  readonly traceMaxFiles: number;
+  readonly otlpTracesUrl: string | undefined;
+  readonly otlpTracesExport: SignalExport;
+  readonly otelEnvironment: OtelEnvironment.OtelEnvironment;
   readonly mode: RuntimeMode;
   readonly port: number;
   readonly host: string | undefined;
@@ -46,6 +63,25 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
   "@starter/server/config/ServerConfig",
 ) {}
 
+export const sampleRoutineSpans = (config: ServerConfigShape) =>
+  config.traceTimingEnabled && LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
+
+export const otlpResource = (
+  config: Pick<ServerConfigShape, "mode" | "otelEnvironment">,
+  hostName: string,
+) => ({
+  serviceName: "electron-effect-starter-server",
+  serviceVersion: packageJson.version,
+  attributes: {
+    "service.namespace": "electron-effect-starter",
+    "service.runtime": "starter-server",
+    "starter.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
+    "service.instance.id": processServiceInstanceId(config.otelEnvironment.resourceAttributes),
+    "host.name": config.otelEnvironment.resourceAttributes["host.name"] || hostName,
+    ...nodeProcessRuntimeAttributes(),
+  },
+});
+
 export const layer = (config: ServerConfigShape) => Layer.succeed(ServerConfig, config);
 
 export const deriveServerPaths = Effect.fn("ServerConfig.deriveServerPaths")(function* (
@@ -58,6 +94,7 @@ export const deriveServerPaths = Effect.fn("ServerConfig.deriveServerPaths")(fun
     dbPath: join(stateDir, "state.sqlite"),
     logsDir,
     serverLogPath: join(logsDir, "server.log.ndjson"),
+    serverTracePath: join(logsDir, "server.trace.ndjson"),
     environmentIdPath: join(stateDir, "environment-id"),
     serverRuntimeStatePath: join(stateDir, "server-runtime.json"),
     secretsDir: join(stateDir, "secrets"),
@@ -76,7 +113,7 @@ export const ensureServerDirectories = Effect.fn("ServerConfig.ensureServerDirec
     yield* Effect.promise(() => markNoCopyOnWrite(paths.stateDir));
   }
   yield* fs.makeDirectory(paths.logsDir, { recursive: true });
-  // Logs and the database are written with the process umask; keep them owner-only.
+  // Logs, traces and the database are written with the process umask; keep them owner-only.
   yield* fs
     .chmod(paths.stateDir, 0o700)
     .pipe(
@@ -111,6 +148,14 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
   yield* ensureServerDirectories(paths);
   return ServerConfig.of({
     logLevel: "Error",
+    traceMinLevel: "Info",
+    traceTimingEnabled: true,
+    traceBatchWindowMs: 200,
+    traceMaxBytes: 10 * 1024 * 1024,
+    traceMaxFiles: 10,
+    otlpTracesUrl: undefined,
+    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+    otelEnvironment: OtelEnvironment.none,
     mode: "web",
     port: 0,
     host: "127.0.0.1",
