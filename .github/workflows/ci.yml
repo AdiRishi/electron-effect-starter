@@ -65,3 +65,22 @@ jobs:
 
       - name: Release smoke
         run: pnpm release:smoke
+
+      # pnpm skips Electron's install script, so ensure-electron-runtime fetches the binary.
+      # Unpackaged, the app runs the server from source; the release jobs check the packaged bundle.
+      - name: Save a note in the built desktop app
+        id: desktop_launch
+        timeout-minutes: 5
+        run: |
+          electron=$(node apps/desktop/scripts/ensure-electron-runtime.mjs)
+          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+
+      # The release job publishes every `desktop-*` artifact, so this name stays outside that pattern.
+      - name: Upload desktop launch check
+        if: failure() && steps.desktop_launch.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-check
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore

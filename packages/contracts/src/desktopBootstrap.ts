@@ -29,8 +29,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
 });
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 
-/** File names under `<stateDir>/runtime`. */
+/** Under `<stateDir>/runtime`. */
 export const DESKTOP_UPDATE_INSTALL_RECORD_FILE = "desktop-update-install.json";
+/** Directly under `<stateDir>`. */
 export const SERVER_RUNTIME_STATE_FILE = "server-runtime.json";
 
 export const DesktopUpdateInstallRecord = Schema.Struct({

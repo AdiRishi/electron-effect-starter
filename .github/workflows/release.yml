@@ -93,9 +93,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: mac, arch: arm64, target: dmg, runner: macos-15 }
+          - { platform: mac, arch: arm64, target: dmg, runner: macos-15, launch_check: true }
           - { platform: mac, arch: x64, target: dmg, runner: macos-15 }
-          - { platform: linux, arch: x64, target: AppImage, runner: ubuntu-24.04 }
+          - {
+              platform: linux,
+              arch: x64,
+              target: AppImage,
+              runner: ubuntu-24.04,
+              launch_check: true,
+            }
           - { platform: linux, arch: arm64, target: AppImage, runner: ubuntu-24.04-arm }
           - { platform: win, arch: x64, target: nsis, runner: windows-2025 }
     steps:
@@ -207,6 +213,38 @@ jobs:
           for manifest in release/*-mac.yml; do
             mv "$manifest" "${manifest%.yml}-x64.yml"
           done
+
+      # A build can package fine and still not open, for example with a module missing from the
+      # backend or the bundle. This launches the app from the shipped DMG or AppImage.
+      - name: Launch check
+        if: matrix.launch_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/desktop-launch-check")
+          if [[ "${{ matrix.platform }}" == "mac" ]]; then
+            mount="$RUNNER_TEMP/desktop-launch-dmg"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
+            trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+            app=$(ls -d "$mount"/*.app)
+            executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+            "${check[@]}" --executable "$app/Contents/MacOS/$executable"
+          else
+            sudo apt-get install -y xvfb
+            appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
+            chmod +x "$appimage"
+            (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
+            xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/electron-effect-starter"
+          fi
+
+      # The release job publishes every `desktop-*` artifact, so this name stays outside that pattern.
+      - name: Upload launch check output
+        if: failure() && matrix.launch_check
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-check-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
 
       - name: Upload desktop artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

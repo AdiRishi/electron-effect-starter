@@ -23,6 +23,18 @@ Desktop and browser starter built on Effect 4, Electron 45, React 19, TypeScript
 - **UI.** Build controls with `@ui-sdk/react/*` entrypoints and `@ui-sdk/core/web.css`. Do not add manual `useMemo` or `useCallback` in `apps/web/src` because the React Compiler owns memoization.
 - **Tests.** Use `@effect/vitest` (`it.effect` with `TestClock`, `it.live` only for real processes or sockets). Never use sleeps, polling loops, or wall-clock reads in tests. Run web DOM tests in real Chromium through `@vitest/browser-playwright` with `await using screen = await render(...)`.
 
+## Docs
+
+Open the page in `docs/` that matches your change:
+
+- `docs/architecture.md`: processes, the IPC bridge, the bootstrap envelope, the state directory and its lock.
+- `docs/effect-services.md`: service, error, layer and test layer rules, and every diagnostic and lint rule.
+- `docs/connection-runtime.md`: connection phases, backoff, commands while disconnected, and the notes revision invariants.
+- `docs/auth.md`: scopes, pairing links, sessions, WebSocket tickets, desktop sign-in, and the HTTP endpoints.
+- `docs/testing.md`: what to test, `TestClock`, browser tests, fixtures and test commands.
+- `docs/development.md`: dev modes, ports and worktree state, renderer debugging, adding an RPC method or a migration.
+- `docs/release.md`: the release workflow, signing secrets, update feeds and `pnpm release:smoke`.
+
 ## Verification commands
 
 - `pnpm typecheck` runs `effect-tsgo tsrs --noEmit` across all packages via Turborepo. `tsrs` is Effect's patched TypeScript 7 checker from `@effect/tsgo`, and it reports the Effect diagnostics set in `tsconfig.effect.json`.

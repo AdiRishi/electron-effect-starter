@@ -18,6 +18,10 @@ export interface ElectronAppEvents {
   readonly "before-quit": (event: Electron.Event) => void;
   readonly activate: () => void;
   readonly "window-all-closed": () => void;
+  readonly "browser-window-created": (
+    event: Electron.Event,
+    window: Electron.BrowserWindow,
+  ) => void;
   readonly "second-instance": (
     event: Electron.Event,
     argv: ReadonlyArray<string>,
@@ -54,6 +58,7 @@ export class ElectronApp extends Context.Service<
   {
     readonly metadata: Effect.Effect<ElectronAppMetadata, ElectronAppMetadataReadError>;
     readonly name: Effect.Effect<string>;
+    readonly preferredSystemLanguages: Effect.Effect<ReadonlyArray<string>>;
     readonly whenReady: Effect.Effect<void, ElectronAppWhenReadyError>;
     readonly requestSingleInstanceLock: Effect.Effect<boolean>;
     readonly quit: Effect.Effect<void>;
@@ -115,6 +120,7 @@ const make = ElectronApp.of({
     };
   }),
   name: Effect.sync(() => Electron.app.name),
+  preferredSystemLanguages: Effect.sync(() => Electron.app.getPreferredSystemLanguages()),
   whenReady: Effect.suspend(() => {
     const isPackaged = Electron.app.isPackaged;
     return Effect.tryPromise({

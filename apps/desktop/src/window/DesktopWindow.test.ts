@@ -24,6 +24,7 @@ import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -54,6 +55,7 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
   const webContentsListeners = new Map<string, Listener>();
   const sent: Array<readonly [string, unknown]> = [];
   const loadedUrls: Array<string> = [];
+  const spellCheckerLanguages: Array<ReadonlyArray<string>> = [];
   const handlers: {
     windowOpen?: (details: { readonly url: string }) => { readonly action: string };
     permission?: (
@@ -85,6 +87,10 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
       setPermissionRequestHandler: (handler: NonNullable<typeof handlers.permission>) => {
         handlers.permission = handler;
       },
+      availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US"],
+      getSpellCheckerLanguages: () => ["en-US"],
+      setSpellCheckerLanguages: (languages: ReadonlyArray<string>) =>
+        void spellCheckerLanguages.push(languages),
     },
     getURL: () => applicationUrl,
     isLoadingMainFrame: () => false,
@@ -125,7 +131,17 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
     Reflect.apply(listener, undefined, [event, url]);
     return prevented;
   };
-  return { window, state, sent, loadedUrls, handlers, emitWindow, emitWebContents, navigate };
+  return {
+    window,
+    state,
+    sent,
+    loadedUrls,
+    spellCheckerLanguages,
+    handlers,
+    emitWindow,
+    emitWebContents,
+    navigate,
+  };
 }
 
 const layerTest = (input: {
@@ -134,6 +150,8 @@ const layerTest = (input: {
   readonly openedExternal?: Array<unknown>;
   readonly settings?: DesktopAppSettings.DesktopSettings;
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
+  readonly platform?: NodeJS.Platform;
+  readonly preferredSystemLanguages?: ReadonlyArray<string>;
 }) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -166,6 +184,11 @@ const layerTest = (input: {
         ),
         Layer.provideMerge(Layer.mock(ElectronMenu.ElectronMenu, {})),
         Layer.provideMerge(
+          Layer.mock(ElectronApp.ElectronApp, {
+            preferredSystemLanguages: Effect.succeed(input.preferredSystemLanguages ?? ["en-US"]),
+          }),
+        ),
+        Layer.provideMerge(
           Layer.succeed(DesktopAssets.DesktopAssets, {
             iconPaths: { ico: Option.none(), png: Option.none() },
           }),
@@ -176,7 +199,7 @@ const layerTest = (input: {
           DesktopEnvironment.layer({
             dirname: "/app/apps/desktop/dist-electron",
             homeDirectory: "/home/user",
-            platform: "darwin",
+            platform: input.platform ?? "darwin",
             appVersion: "1.0.0",
             appPath: "/app",
             isPackaged: true,
@@ -545,6 +568,25 @@ describe("DesktopWindow", () => {
         );
         assert.deepStrictEqual(answers, [true, false, false]);
       }).pipe(Effect.provide(layerTest({ window: fake.window })));
+    }),
+  );
+
+  it.effect("checks spelling in the system languages instead of the packaged en-US", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        assert.deepStrictEqual(fake.spellCheckerLanguages, [["en-GB", "de-DE"]]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            platform: "linux",
+            preferredSystemLanguages: ["en-GB", "de-DE"],
+          }),
+        ),
+      );
     }),
   );
 });

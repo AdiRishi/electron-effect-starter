@@ -40,8 +40,10 @@ export class ElectronWindowOperationError extends Schema.TaggedError<
 export class ElectronWindow extends Context.Service<
   ElectronWindow,
   {
+    /** Auxiliary windows are never returned as the main-or-first fallback. */
     readonly create: (
       options: Electron.BrowserWindowConstructorOptions,
+      behavior?: { readonly auxiliary?: boolean },
     ) => Effect.Effect<Electron.BrowserWindow, ElectronWindowOperationError>;
     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
@@ -57,6 +59,7 @@ export class ElectronWindow extends Context.Service<
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+  const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
 
   const operationError = (
     operation: typeof ElectronWindowOperation.Type,
@@ -94,7 +97,9 @@ const make = Effect.gen(function* () {
   const currentMainOrFirst = Effect.gen(function* () {
     const main = yield* liveMain;
     if (Option.isSome(main)) return main;
-    const first = Option.fromNullishOr((yield* listWindows)[0]);
+    const first = Option.fromNullishOr(
+      (yield* listWindows).find((window) => !auxiliaryWindows.has(window)),
+    );
     if (Option.isNone(first) || (yield* isWindowDestroyed(first.value))) {
       return Option.none<Electron.BrowserWindow>();
     }
@@ -113,9 +118,13 @@ const make = Effect.gen(function* () {
   });
 
   return ElectronWindow.of({
-    create: Effect.fn("ElectronWindow.create")(function (options) {
+    create: Effect.fn("ElectronWindow.create")(function (options, behavior) {
       return Effect.try({
-        try: () => new Electron.BrowserWindow(options),
+        try: () => {
+          const window = new Electron.BrowserWindow(options);
+          if (behavior?.auxiliary === true) auxiliaryWindows.add(window);
+          return window;
+        },
         catch: (cause) => operationError("create-window", cause),
       });
     }),

@@ -58,7 +58,7 @@ export const pairCommand = Command.make("pair", {
       );
       if (Option.isNone(runtime)) {
         return yield* new CliError.UserError({
-          cause: `No server is running for ${location.stateDir}. Start one with \`starter\`, then run this command again.`,
+          cause: `No server is running for ${location.stateDir}. Start the app or the server, then run this command again.`,
         });
       }
 

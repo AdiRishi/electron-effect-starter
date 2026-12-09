@@ -19,6 +19,8 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -81,6 +83,14 @@ export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
   {
     readonly getState: Effect.Effect<DesktopUpdateState>;
+    readonly subscribe: Effect.Effect<
+      {
+        readonly latest: DesktopUpdateState;
+        readonly changes: Stream.Stream<DesktopUpdateState>;
+      },
+      never,
+      Scope.Scope
+    >;
     readonly configure: Effect.Effect<void, never, Scope.Scope>;
     readonly check: (reason: string) => Effect.Effect<DesktopUpdateState>;
     readonly download: Effect.Effect<DesktopUpdateState>;
@@ -185,10 +195,16 @@ const make = Effect.gen(function* () {
     createInitialDesktopUpdateState(environment.appVersion),
   );
 
+  const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
+  // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
+  const stateMutex = yield* Semaphore.make(1);
+
   const setState = (state: DesktopUpdateState) =>
-    Ref.set(updateStateRef, state).pipe(
-      Effect.andThen(electronWindow.sendAll(UPDATE_STATE_CHANNEL, state)),
-    );
+    stateMutex
+      .withPermits(1)(
+        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
+      )
+      .pipe(Effect.andThen(electronWindow.sendAll(UPDATE_STATE_CHANNEL, state)));
   const updateState = (f: (state: DesktopUpdateState) => DesktopUpdateState) =>
     Ref.get(updateStateRef).pipe(Effect.flatMap((state) => setState(f(state))));
 
@@ -299,6 +315,10 @@ const make = Effect.gen(function* () {
                 onNone: () => null,
                 onSome: (version) => `The update to ${version} did not install.`,
               }),
+          }),
+          ...Option.match(notApplied, {
+            onNone: () => ({}),
+            onSome: (version) => ({ notAppliedVersion: version }),
           }),
         };
       }),
@@ -737,6 +757,13 @@ const make = Effect.gen(function* () {
 
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
+    subscribe: stateMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(stateChanges);
+        const latest = yield* Ref.get(updateStateRef);
+        return { latest, changes: Stream.fromSubscription(subscription) };
+      }),
+    ),
     configure,
     check: Effect.fn("DesktopUpdates.check")(function* (reason: string) {
       yield* checkForUpdates(reason);

@@ -23,6 +23,7 @@ import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopSingleInstance from "./DesktopSingleInstance.ts";
+import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 
 const makeDesktopRunId = SecureRandom.SecureRandom.pipe(
@@ -150,6 +151,7 @@ const startup = Effect.gen(function* () {
   yield* appIdentity.configure;
   yield* singleInstance.configure;
   yield* updates.configure;
+  yield* DesktopStartupRecovery.listen;
 
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("backend", cause)),
