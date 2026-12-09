@@ -1,3 +1,4 @@
+import type { OtlpProtocol } from "@starter/shared/observability";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -63,6 +64,10 @@ export class DesktopEnvironment extends Context.Service<
     readonly devServerUrl: Option.Option<URL>;
     readonly configuredBackendPort: Option.Option<number>;
     readonly appImagePath: Option.Option<string>;
+    readonly otlpTracesUrl: Option.Option<string>;
+    readonly otlpExportIntervalMs: number;
+    readonly otlpHeaders: Option.Option<Record<string, string>>;
+    readonly otlpProtocol: OtlpProtocol;
     readonly displayName: string;
     readonly appUserModelId: string;
     readonly linuxDesktopEntryName: string;
@@ -131,6 +136,10 @@ const make = Effect.fn("desktop.environment.make")(function* (
     devServerUrl: config.devServerUrl,
     configuredBackendPort: config.configuredBackendPort,
     appImagePath: config.appImagePath,
+    otlpTracesUrl: config.otlpTracesUrl,
+    otlpExportIntervalMs: config.otlpExportIntervalMs,
+    otlpHeaders: config.otlpHeaders,
+    otlpProtocol: config.otlpProtocol,
     displayName: resolveDisplayName(isDevelopment),
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
       isDevelopment ? `${APP_USER_MODEL_ID}.dev` : APP_USER_MODEL_ID,
