@@ -97,6 +97,7 @@ function mapEnvironmentHttpError(
         detail: `${label} could not be reached.`,
       });
     case "EnvironmentHttpBadRequestError":
+    case "EnvironmentRequestInvalidError":
     case "EnvironmentHttpNotFoundError":
     case "EnvironmentHttpInvalidResponseError":
       return new ConnectionTransientError({
@@ -184,7 +185,6 @@ const make = Effect.gen(function* () {
         label: descriptor.label,
         httpBaseUrl: target.httpBaseUrl,
         socketUrl: rpcSocketUrl(target.wsBaseUrl, issued.success.ticket),
-        bearerToken,
         target,
         descriptor,
       } satisfies PreparedConnection;

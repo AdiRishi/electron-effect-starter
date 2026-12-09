@@ -1,4 +1,10 @@
-import { type ServerConfig, WS_METHODS, type WsRpcGroup } from "@starter/contracts";
+import {
+  type ServerConfig,
+  PROTOCOL_VERSION_QUERY_PARAM,
+  STARTER_PROTOCOL_VERSION,
+  WS_METHODS,
+  type WsRpcGroup,
+} from "@starter/contracts";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
@@ -229,6 +235,7 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
       return socket;
     };
     const socketUrl = new URL(connection.socketUrl);
+    socketUrl.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(STARTER_PROTOCOL_VERSION));
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(ackWindow));
     const layerSocket = Layer.effect(

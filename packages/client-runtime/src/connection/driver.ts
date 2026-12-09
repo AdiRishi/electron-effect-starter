@@ -16,13 +16,9 @@ import type {
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
 
-export type ConnectionDriverProgress =
-  | { readonly stage: "preparing" }
-  | {
-      readonly stage: Exclude<ConnectionStage, "preparing">;
-      readonly prepared: PreparedConnection;
-      readonly session?: RpcSession.RpcSession;
-    };
+export interface ConnectionDriverProgress {
+  readonly stage: ConnectionStage;
+}
 
 export interface ConnectionLease {
   readonly prepared: PreparedConnection;
@@ -73,9 +69,9 @@ const make = Effect.gen(function* () {
   ) {
     yield* reportProgress({ stage: "preparing" });
     const prepared = yield* resolver.prepare(target);
-    yield* reportProgress({ stage: "opening", prepared });
+    yield* reportProgress({ stage: "opening" });
     const session = yield* sessions.connect(prepared);
-    yield* reportProgress({ stage: "synchronizing", prepared, session });
+    yield* reportProgress({ stage: "synchronizing" });
     yield* session.ready;
     return { prepared, session } satisfies ConnectionLease;
   });

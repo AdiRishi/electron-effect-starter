@@ -1,6 +1,11 @@
-import { EnvironmentAuthorizationError, type NotesStreamEvent } from "@starter/contracts";
+import {
+  EnvironmentAuthorizationError,
+  type NotesStreamEvent,
+  WS_METHODS,
+} from "@starter/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,11 +16,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { makeTestRpcClient, preparedFor, SERVER_CONFIG, TARGET } from "../testing/fixtures.ts";
+import { makeTestRpcClient, SERVER_CONFIG, TARGET } from "../testing/fixtures.ts";
 import * as EnvironmentRpc from "./client.ts";
+import type { WsRpcProtocolClient } from "./protocol.ts";
 import type * as RpcSession from "./session.ts";
 
 type NotesStream = Stream.Stream<NotesStreamEvent, EnvironmentAuthorizationError>;
@@ -57,6 +64,30 @@ const makeSession = Effect.fn("TestRpcSession.make")(function* (
   return { session, calls: Ref.get(calls), nextOpen: Queue.take(opened) };
 });
 
+const transportFailure = () =>
+  new RpcClientError.RpcClientError({
+    reason: new RpcClientError.RpcClientDefect({
+      message: "stream failed",
+      cause: new Error("stream failed"),
+    }),
+  });
+
+/**
+ * A session whose client serves `notes.subscribe` itself. Only the RPC client
+ * fails a stream with an `RpcClientError`, which the in-process server cannot send.
+ */
+const sessionServing = (
+  subscribe: () => Stream.Stream<NotesStreamEvent, RpcClientError.RpcClientError>,
+): RpcSession.RpcSession => ({
+  client: { [WS_METHODS.notesSubscribe]: subscribe } as unknown as WsRpcProtocolClient,
+  initialConfig: Effect.succeed(SERVER_CONFIG),
+  ready: Effect.void,
+  probe: Effect.void,
+  inboundFrames: Effect.succeed(0),
+  awaitingReply: Effect.succeed(false),
+  closed: Effect.never,
+});
+
 const makeHarness = Effect.fn("TestRpcClientHarness.make")(function* (
   options?: EnvironmentRpc.EnvironmentRpcSubscribeOptions<NotesFailure>,
 ) {
@@ -65,7 +96,6 @@ const makeHarness = Effect.fn("TestRpcClientHarness.make")(function* (
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
     session,
-    prepared: yield* SubscriptionRef.make(Option.some(preparedFor(TARGET))),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
@@ -126,6 +156,76 @@ describe("EnvironmentRpcClient.subscribe", () => {
       yield* TestClock.adjust("1 second");
       expect(yield* harness.next).toEqual(snapshot(2));
       expect(yield* session.calls).toBe(2);
+    }),
+  );
+
+  it.effect("resubscribes on the same session after a transport failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const opened = yield* Queue.unbounded<number>();
+      let subscriptions = 0;
+      const session = sessionServing(() =>
+        Stream.unwrap(
+          Queue.offer(opened, ++subscriptions).pipe(
+            Effect.as(
+              subscriptions === 1
+                ? Stream.fail(transportFailure())
+                : Stream.make(snapshot(2)).pipe(Stream.concat(Stream.never)),
+            ),
+          ),
+        ),
+      );
+      yield* harness.publish(session);
+      expect(yield* Queue.take(opened)).toBe(1);
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* harness.next).toEqual(snapshot(2));
+      expect(subscriptions).toBe(2);
+    }),
+  );
+
+  it.effect("backs off a same-session stream that keeps failing after its first value", () =>
+    Effect.gen(function* () {
+      const subscriptions = yield* Queue.unbounded<{
+        readonly session: "first" | "second";
+        readonly at: number;
+      }>();
+      let secondSubscriptions = 0;
+      const failingSession = (name: "first" | "second") =>
+        sessionServing(() =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Queue.offer(subscriptions, {
+                session: name,
+                at: yield* Clock.currentTimeMillis,
+              });
+              if (name === "second" && ++secondSubscriptions > 2) return Stream.never;
+              return Stream.make(snapshot(1)).pipe(Stream.concat(Stream.fail(transportFailure())));
+            }),
+          ),
+        );
+      const harness = yield* makeHarness();
+
+      yield* harness.publish(failingSession("first"));
+      const expectedFirstSessionDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+      const firstSessionDelays: Array<number> = [];
+      let previous = yield* Queue.take(subscriptions);
+      for (const delay of expectedFirstSessionDelays) {
+        yield* TestClock.adjust(delay);
+        const next = yield* Queue.take(subscriptions);
+        firstSessionDelays.push(next.at - previous.at);
+        previous = next;
+      }
+
+      // A replacement session starts a fresh backoff.
+      yield* harness.publish(failingSession("second"));
+      const replaced = yield* Queue.take(subscriptions);
+      yield* TestClock.adjust(1_000);
+      const retried = yield* Queue.take(subscriptions);
+
+      expect(firstSessionDelays).toEqual(expectedFirstSessionDelays);
+      expect([replaced.session, retried.session]).toEqual(["second", "second"]);
+      expect(retried.at - replaced.at).toBe(1_000);
     }),
   );
 

@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -6,12 +7,14 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type * as Reactivity from "effect/reactivity/Reactivity";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   EnvironmentRpcClient,
   type EnvironmentRpcInput,
+  type EnvironmentRpcSuccess,
   type EnvironmentUnaryRpcTag,
 } from "../rpc/client.ts";
 
@@ -42,14 +45,34 @@ export function makeClientRuntimeContext<E>(
   return { runtime, connectionStateAtom };
 }
 
-/** Runs a request per write. It fails while disconnected and is never replayed. */
-export function createRpcCommand<E, Tag extends EnvironmentUnaryRpcTag>(
+/**
+ * Runs a request per write. It fails while disconnected and is never replayed.
+ * A request its session's close cut short fails with an `RpcClientError`, so the
+ * server may or may not have applied it. `reply` turns the server's answer into the
+ * command's result, and can record it in other atoms before the command resolves.
+ */
+export function createRpcCommand<E, Tag extends EnvironmentUnaryRpcTag, A>(
   context: ClientRuntimeContext<E>,
   tag: Tag,
+  reply: (value: EnvironmentRpcSuccess<Tag>, get: Atom.FnContext) => A,
 ) {
   return context.runtime
-    .fn((input: EnvironmentRpcInput<Tag>) =>
-      EnvironmentRpcClient.pipe(Effect.flatMap((rpc) => rpc.request(tag, input))),
+    .fn((input: EnvironmentRpcInput<Tag>, get) =>
+      EnvironmentRpcClient.pipe(
+        Effect.flatMap((rpc) => rpc.request(tag, input)),
+        // Closing the session interrupts the request, which can beat the protocol error.
+        Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+          Effect.fail(
+            new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "The session closed before the request was answered.",
+                cause,
+              }),
+            }),
+          ),
+        ),
+        Effect.map((value) => reply(value, get)),
+      ),
     )
     .pipe(Atom.withLabel(`client-runtime:command:${tag}`));
 }

@@ -28,12 +28,7 @@ export const SERVER_CONFIG: ServerConfig = {
     serverVersion: "0.1.0",
     protocolVersion: STARTER_PROTOCOL_VERSION,
   },
-  auth: {
-    policy: "loopback-browser",
-    bootstrapMethods: ["one-time-token"],
-    sessionMethods: ["browser-session-cookie", "bearer-session-token"],
-    sessionCookieName: "starter_session",
-  },
+  auth: { sessionCookieName: "starter_session" },
   version: "0.1.0",
   startedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -43,7 +38,6 @@ export const preparedFor = (target: PrimaryConnectionTarget): PreparedConnection
   label: target.label,
   httpBaseUrl: target.httpBaseUrl,
   socketUrl: `${target.wsBaseUrl}/ws?wsTicket=test`,
-  bearerToken: null,
   target,
   descriptor: SERVER_CONFIG.environment,
 });
