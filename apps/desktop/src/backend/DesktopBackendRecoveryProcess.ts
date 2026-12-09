@@ -20,6 +20,8 @@ const fastCheckDeadlineMs = 100;
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
+  readonly executablePath: string;
+  readonly env: NodeJS.ProcessEnv;
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string) => void;
 }) {
@@ -44,8 +46,8 @@ export function make(input: {
           ],
           {
             // The default macOS Helper executable would not match the backend's recorded executable.
-            execPath: process.execPath,
-            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+            execPath: input.executablePath,
+            env: { ...input.env, ELECTRON_RUN_AS_NODE: "1" },
             execArgv: [],
             stdio: ["ignore", "ignore", "inherit", "ipc"],
           },

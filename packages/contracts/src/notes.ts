@@ -60,10 +60,10 @@ export const NotesStreamEvent = Schema.Union([
 ]);
 export type NotesStreamEvent = typeof NotesStreamEvent.Type;
 
-export class NoteNotFoundError extends Schema.TaggedError<NoteNotFoundError>()(
-  "NoteNotFoundError",
-  { id: NoteId },
-) {
+export class NoteNotFoundError extends Schema.TaggedError<
+  NoteNotFoundError,
+  { readonly brand: unique symbol }
+>()("NoteNotFoundError", { id: NoteId }) {
   override get message(): string {
     return `Note ${this.id} does not exist.`;
   }

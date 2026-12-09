@@ -12,9 +12,13 @@ export const desktopUpdateStateAtom = Atom.make((get): DesktopUpdateState | null
       get.setSelf(state);
     }),
   );
-  // A pushed state is newer than the answer to this request.
-  void bridge.getUpdateState().then((state) => {
-    if (!pushed) get.setSelf(state);
-  });
+  // A pushed state is newer than the answer to this request. Without an answer, the
+  // banner waits for the next pushed state.
+  bridge.getUpdateState().then(
+    (state) => {
+      if (!pushed) get.setSelf(state);
+    },
+    () => undefined,
+  );
   return null;
 }).pipe(Atom.withLabel("web:desktop-update-state"));

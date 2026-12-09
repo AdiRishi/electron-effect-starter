@@ -1,21 +1,27 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  AUTH_HTTP_PATHS,
   type AuthScopes,
   EnvironmentHttpApi,
   type NotesStreamEvent,
   STARTER_PROTOCOL_VERSION,
   WS_METHODS,
   WS_PATH,
+  WS_TICKET_QUERY_PARAM,
   WsRpcGroup,
 } from "@starter/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,9 +30,12 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as SessionStore from "./auth/SessionStore.ts";
 import * as ServerConfig from "./config.ts";
 import { layerServer } from "./server.ts";
 import { resolveListeningOrigin } from "./startupAccess.ts";
@@ -80,7 +89,7 @@ const socketUrl = Effect.fn("test.socketUrl")(function* (session: {
   });
   const url = new URL(WS_PATH, yield* resolveListeningOrigin);
   url.protocol = "ws:";
-  url.searchParams.set("wsTicket", Redacted.value(ticket));
+  url.searchParams.set(WS_TICKET_QUERY_PARAM, Redacted.value(ticket));
   return url.toString();
 });
 
@@ -103,7 +112,10 @@ it.live("an owner reads server state and edits notes over the socket", () =>
     const client = yield* connect(yield* socketUrl(yield* signInOwner));
 
     const probe = yield* client[WS_METHODS.serverProbe]({});
-    const config = yield* client[WS_METHODS.serverGetConfig]({});
+    const [configEvent] = yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+      Stream.take(1),
+      Stream.runCollect,
+    );
     const created = yield* client[WS_METHODS.notesCreate]({ title: "Groceries" });
     const updated = yield* client[WS_METHODS.notesUpdate]({ id: created.id, pinned: true });
     const listed = yield* client[WS_METHODS.notesList]({});
@@ -111,8 +123,8 @@ it.live("an owner reads server state and edits notes over the socket", () =>
     const afterDelete = yield* client[WS_METHODS.notesList]({});
 
     assert.isDefined(probe.serverTime);
-    assert.strictEqual(config.environment.protocolVersion, STARTER_PROTOCOL_VERSION);
-    assert.isTrue(config.auth.sessionMethods.includes("bearer-session-token"));
+    assert.strictEqual(configEvent?.config.environment.protocolVersion, STARTER_PROTOCOL_VERSION);
+    assert.isTrue(configEvent?.config.auth.sessionMethods.includes("bearer-session-token"));
     assert.isTrue(updated.pinned);
     assert.deepStrictEqual(
       listed.map((note) => note.title),
@@ -198,5 +210,92 @@ it.live("revoking a session closes its open socket", () =>
         : undefined,
       "RpcClientError",
     );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.live("a cookie from a foreign origin cannot open a socket", () =>
+  Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const origin = yield* resolveListeningOrigin;
+    const pairingUrl = yield* auth.issueStartupPairingUrl(origin);
+    const credential = new URLSearchParams(new URL(pairingUrl).hash.slice(1)).get("token") ?? "";
+    const signedIn = yield* HttpClient.execute(
+      HttpClientRequest.post(new URL(AUTH_HTTP_PATHS.bootstrap, origin)).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ credential, sessionMethod: "browser-session-cookie" }),
+      ),
+    );
+    const cookie = (signedIn.headers["set-cookie"] ?? "").split(";")[0] ?? "";
+
+    const upgrade = yield* HttpClient.get(new URL(WS_PATH, origin), {
+      headers: { cookie, origin: "https://attacker.example" },
+    });
+
+    assert.strictEqual(upgrade.status, 401);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("only a client that manages access can watch access changes", () =>
+  Effect.gen(function* () {
+    const owner = yield* signInOwner;
+    const device = yield* signInClient(owner, ["app:read", "app:write"]);
+    const client = yield* connect(yield* socketUrl(device));
+
+    const error = yield* client[WS_METHODS.subscribeAuthAccess]({}).pipe(
+      Stream.runDrain,
+      Effect.flip,
+    );
+
+    assert.deepStrictEqual(
+      {
+        tag: error._tag,
+        scope: error._tag === "EnvironmentAuthorizationError" && error.requiredScope,
+      },
+      { tag: "EnvironmentAuthorizationError", scope: "auth:manage" },
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.live("a storage failure ends the call without sending SQLite detail to the client", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* socketUrl(yield* signInOwner));
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE notes`;
+
+    const exit = yield* Effect.exit(client[WS_METHODS.notesList]({}));
+    const { serverLogPath } = yield* ServerConfig.ServerConfig;
+    const serverLog = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(serverLogPath));
+
+    assert.isTrue(Exit.hasDies(exit));
+    const sent = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+    assert.include(sent, "The server could not complete this request.");
+    assert.notInclude(sent, "SQLITE");
+    assert.notInclude(sent, "no such table");
+    assert.include(serverLog, "no such table: notes");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a session that expires closes its open socket", () =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionStore.SessionStore;
+    const issued = yield* sessions.issue({
+      subject: "short-lived",
+      role: "client",
+      method: "bearer-session-token",
+      scopes: ["app:read"],
+      client: { deviceType: "unknown" },
+      ttl: Duration.minutes(1),
+    });
+    const client = yield* connect(yield* socketUrl({ authorization: `Bearer ${issued.token}` }));
+    yield* client[WS_METHODS.serverProbe]({});
+    const subscription = yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+      Stream.runDrain,
+      Effect.exit,
+      Effect.forkScoped,
+    );
+
+    yield* TestClock.adjust("1 minute");
+    const ended = yield* Fiber.join(subscription);
+
+    assert.isTrue(Exit.isFailure(ended));
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

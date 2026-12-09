@@ -1,6 +1,9 @@
 import { DesktopThemePreference } from "@starter/contracts";
+import { toast } from "@ui-sdk/react/toast";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
+
+import { errorMessage } from "../errorMessage.ts";
 
 export type ThemePreference = DesktopThemePreference;
 
@@ -36,7 +39,7 @@ function storePreference(preference: ThemePreference) {
 }
 
 /** Electron keeps the preference in the main process, which also themes the native window. */
-export const themePreferenceAtom = Atom.writable(
+export const themePreferenceAtom: Atom.Writable<ThemePreference> = Atom.writable(
   (get): ThemePreference => {
     const bridge = window.desktopBridge;
     if (bridge === undefined) {
@@ -44,17 +47,31 @@ export const themePreferenceAtom = Atom.writable(
       applyThemePreference(stored);
       return stored;
     }
-    void bridge.getTheme().then((preference) => {
-      applyThemePreference(preference);
-      get.setSelf(preference);
-    });
+    // Until the main process answers, and if it never does, the window follows the OS.
+    bridge.getTheme().then(
+      (preference) => {
+        applyThemePreference(preference);
+        get.setSelf(preference);
+      },
+      () => undefined,
+    );
     return "system";
   },
   (ctx, preference: ThemePreference) => {
+    const previous = ctx.get(themePreferenceAtom);
     ctx.setSelf(preference);
     applyThemePreference(preference);
     const bridge = window.desktopBridge;
-    if (bridge === undefined) storePreference(preference);
-    else void bridge.setTheme(preference);
+    if (bridge === undefined) {
+      storePreference(preference);
+      return;
+    }
+    bridge.setTheme(preference).catch((error: unknown) => {
+      // A newer choice already replaced this one, so it is not rolled back.
+      if (ctx.get(themePreferenceAtom) !== preference) return;
+      ctx.setSelf(previous);
+      applyThemePreference(previous);
+      toast.error(`The theme could not be saved. ${errorMessage(error)}`);
+    });
   },
 ).pipe(Atom.keepAlive, Atom.withLabel("web:theme-preference"));

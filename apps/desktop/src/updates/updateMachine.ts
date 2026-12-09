@@ -1,17 +1,9 @@
-import type {
-  DesktopUpdateChannel,
-  DesktopUpdateInstallRecord,
-  DesktopUpdateState,
-} from "@starter/contracts";
+import type { DesktopUpdateInstallRecord, DesktopUpdateState } from "@starter/contracts";
 
-export function createInitialDesktopUpdateState(
-  currentVersion: string,
-  channel: DesktopUpdateChannel,
-): DesktopUpdateState {
+export function createInitialDesktopUpdateState(currentVersion: string): DesktopUpdateState {
   return {
     enabled: false,
     status: "disabled",
-    channel,
     currentVersion,
     availableVersion: null,
     downloadedVersion: null,

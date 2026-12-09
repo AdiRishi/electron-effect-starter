@@ -1,9 +1,11 @@
 import { ConnectionTransientError } from "@starter/client-runtime/connection";
 import { PrimaryEnvironmentAuth } from "@starter/client-runtime/platform";
+import type { fetchAuthSessionState } from "@starter/client-runtime/state/session";
 import type { DesktopBridge } from "@starter/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 
@@ -46,3 +48,31 @@ export function runBackend<A, E>(
     ),
   );
 }
+
+type BackendRequestError = Effect.Error<ReturnType<typeof fetchAuthSessionState>>;
+
+// A proxy in front of a backend that is still starting answers 502 to 504.
+const SERVER_STARTING_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+function isServerStarting(error: BackendRequestError): boolean {
+  switch (error._tag) {
+    case "EnvironmentHttpFetchError":
+    case "EnvironmentHttpTimeoutError":
+      return true;
+    case "EnvironmentHttpStatusError":
+      return SERVER_STARTING_STATUSES.has(error.status);
+    default:
+      return false;
+  }
+}
+
+/** Retries a request for up to 15 seconds while the server is unreachable or still starting. */
+export const retryWhileServerStarts = <A, E extends BackendRequestError, R>(
+  request: Effect.Effect<A, E, R>,
+) =>
+  request.pipe(
+    Effect.retry({
+      while: isServerStarting,
+      schedule: Schedule.spaced("250 millis").pipe(Schedule.upTo({ duration: "15 seconds" })),
+    }),
+  );

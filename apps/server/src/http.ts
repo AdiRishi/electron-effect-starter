@@ -33,7 +33,7 @@ import { requestUrl } from "./requestUrl.ts";
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 
-export const API_MAX_BODY_BYTES = 1024 * 1024;
+const API_MAX_BODY_BYTES = 1024 * 1024;
 export const layerApiBodyLimit = HttpRouter.middleware(
   Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
 ).layer;
@@ -312,7 +312,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     const etag = headers.ETag;
     const lastModified = headers["Last-Modified"];
 
-    // If-None-Match precedes dates and uses weak GET/HEAD comparison even across compression.
     const unchanged = matchesConditionalHeaders({
       ifNoneMatch: request.headers["if-none-match"],
       ifModifiedSince: request.headers["if-modified-since"],
@@ -320,10 +319,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       lastModified,
     });
     if (!isHtml && unchanged) {
-      return HttpServerResponse.empty({
-        status: 304,
-        headers: { ...headers, Vary: "Accept-Encoding" },
-      });
+      return HttpServerResponse.empty({ status: 304, headers });
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
@@ -342,7 +338,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       });
     }
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
-    // HEAD still passes through compression, which selects headers without reading the stream.
     return HttpServerResponse.stream(
       opened.file === null ? Stream.empty : streamStaticFile(opened.file, fileInfo.size),
       {

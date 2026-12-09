@@ -24,6 +24,7 @@ import * as Redacted from "effect/Redacted";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import type * as SessionStore from "./SessionStore.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -34,7 +35,7 @@ const appendCredentialResponseHeaders = HttpEffect.appendPreResponseHandler((_re
   Effect.succeed(HttpServerResponse.setHeaders(response, CREDENTIAL_RESPONSE_HEADERS)),
 );
 
-export const currentTraceId = Effect.currentParentSpan.pipe(
+const currentTraceId = Effect.currentParentSpan.pipe(
   Effect.map((span) => span.traceId),
   Effect.orElseSucceed(() => "unavailable"),
 );
@@ -44,20 +45,25 @@ export const failEnvironmentAuthInvalid = (reason: EnvironmentAuthInvalidReason)
     Effect.fail(new EnvironmentAuthInvalidError({ code: "auth_invalid", reason, traceId })),
   );
 
-export const failEnvironmentScopeRequired = (requiredScope: AuthScope) =>
+const failEnvironmentScopeRequired = (requiredScope: AuthScope) =>
   Effect.flatMap(currentTraceId, (traceId) =>
     Effect.fail(
       new EnvironmentScopeRequiredError({ code: "insufficient_scope", requiredScope, traceId }),
     ),
   );
 
-/** The contract has no internal error type; an internal failure is a logged 500. */
-const dieInternal = (error: EnvironmentAuth.EnvironmentAuthInternalError) =>
+/**
+ * The contract has no internal error type; an internal failure is a logged 500. The request
+ * logger is off by default, so the log here is the only record of the failure.
+ */
+export const dieInternal = (
+  error: EnvironmentAuth.EnvironmentAuthInternalError | SessionStore.SessionStoreError,
+) =>
   Effect.logError("Environment API operation failed.", { cause: error }).pipe(
     Effect.andThen(Effect.die(error)),
   );
 
-export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope")(function* (
+const requireEnvironmentScope = Effect.fn("environment.auth.requireScope")(function* (
   scope: AuthScope,
 ) {
   const principal = yield* EnvironmentAuthenticatedPrincipal;
@@ -206,15 +212,6 @@ export const layer = HttpApiBuilder.group(
           if (principal.method === "browser-session-cookie") {
             yield* clearSessionCookie(request, cookieName);
           }
-        }),
-      )
-      .handle(
-        "listSessions",
-        Effect.fn("environment.auth.listSessions")(function* () {
-          const principal = yield* requireEnvironmentScope("auth:manage");
-          return yield* auth
-            .listClientSessions(principal.sessionId)
-            .pipe(Effect.catchTags({ EnvironmentAuthInternalError: dieInternal }));
         }),
       )
       .handle(

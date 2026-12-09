@@ -63,7 +63,7 @@ const make = Effect.gen(function* () {
         : ("silent" as const);
     },
     // A cached descriptor would answer for a host that cannot be reached.
-    Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+    Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store", credentials: "omit" }),
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
 

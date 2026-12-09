@@ -28,26 +28,17 @@ const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 // Re-mint before expiry so the renderer never receives a token about to lapse.
 const SESSION_REFRESH_MARGIN = Duration.minutes(5);
 
-export class DesktopLocalEnvironmentAuthBackendNotReadyError extends Schema.TaggedError<DesktopLocalEnvironmentAuthBackendNotReadyError>()(
-  "DesktopLocalEnvironmentAuthBackendNotReadyError",
-  {},
-) {
-  override get message(): string {
-    return "The local backend is not running.";
-  }
-}
-
-export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<DesktopLocalEnvironmentAuthSessionBootstrapError>()(
-  "DesktopLocalEnvironmentAuthSessionBootstrapError",
-  { cause: Schema.Defect() },
-) {
+export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<
+  DesktopLocalEnvironmentAuthSessionBootstrapError,
+  { readonly brand: unique symbol }
+>()("DesktopLocalEnvironmentAuthSessionBootstrapError", { cause: Schema.Defect() }) {
   override get message(): string {
     return "Failed to create the local desktop bearer session.";
   }
 }
 
 export const DesktopLocalEnvironmentAuthError = Schema.Union([
-  DesktopLocalEnvironmentAuthBackendNotReadyError,
+  DesktopBackendManager.DesktopBackendNotReadyError,
   DesktopLocalEnvironmentAuthSessionBootstrapError,
 ]);
 export type DesktopLocalEnvironmentAuthError = typeof DesktopLocalEnvironmentAuthError.Type;
@@ -87,22 +78,16 @@ const make = Effect.gen(function* () {
   const mutex = yield* Semaphore.make(1);
 
   const exchange = Effect.gen(function* () {
-    // Each attempt goes only to a backend that is currently ready.
-    if (!(yield* backend.waitForReady(Duration.infinity))) {
-      return yield* new DesktopLocalEnvironmentAuthBackendNotReadyError();
-    }
-    const config = yield* backend.currentConfig;
-    if (Option.isNone(config)) {
-      return yield* new DesktopLocalEnvironmentAuthBackendNotReadyError();
-    }
+    // Each attempt goes only to a backend that is currently ready, within the minting budget.
+    const config = yield* backend.waitForReady(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT);
     const body = yield* encodeBootstrapInput({
       // The rotating token; the launch token in the bootstrap payload may be from an earlier window.
       credential: yield* configuration.currentBootstrapToken,
       sessionMethod: "bearer-session-token",
     });
-    const request = yield* HttpClientRequest.post(
-      new URL(BOOTSTRAP_PATH, config.value.httpBaseUrl),
-    ).pipe(HttpClientRequest.bodyJson(body));
+    const request = yield* HttpClientRequest.post(new URL(BOOTSTRAP_PATH, config.httpBaseUrl)).pipe(
+      HttpClientRequest.bodyJson(body),
+    );
     return yield* httpClient.execute(request).pipe(Effect.flatMap(decodeBootstrapResult));
   });
 
@@ -128,7 +113,7 @@ const make = Effect.gen(function* () {
           ),
     ),
     Effect.mapError((cause) =>
-      cause._tag === "DesktopLocalEnvironmentAuthBackendNotReadyError" ||
+      cause._tag === "DesktopBackendNotReadyError" ||
       cause._tag === "DesktopLocalEnvironmentAuthSessionBootstrapError"
         ? cause
         : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),

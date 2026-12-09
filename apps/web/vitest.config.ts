@@ -1,7 +1,16 @@
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig, mergeConfig } from "vitest/config";
+import type { BrowserCommand } from "vitest/node";
 
 import viteConfig from "./vite.config.ts";
+
+// Playwright emulates the OS color scheme for the whole page, including the test iframe.
+const emulateColorScheme: BrowserCommand<[scheme: "light" | "dark" | null]> = async (
+  context,
+  scheme,
+) => {
+  await context.page.emulateMedia({ colorScheme: scheme });
+};
 
 export default mergeConfig(
   viteConfig,
@@ -25,13 +34,14 @@ export default mergeConfig(
           test: {
             name: "browser",
             include: ["src/**/*.browser.test.{ts,tsx}"],
-            setupFiles: ["./test/browserSetup.ts"],
+            setupFiles: ["./test/browserSetup.tsx"],
             browser: {
               enabled: true,
               headless: true,
               provider: playwright(),
               instances: [{ browser: "chromium" }],
               screenshotFailures: false,
+              commands: { emulateColorScheme },
             },
           },
         },

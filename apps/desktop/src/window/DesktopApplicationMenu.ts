@@ -1,4 +1,4 @@
-import type { DesktopMenuAction, DesktopUpdateChannel } from "@starter/contracts";
+import type { DesktopMenuAction } from "@starter/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,13 +13,13 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
-export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
-  "DesktopApplicationMenuActionError",
-  {
-    action: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class DesktopApplicationMenuActionError extends Schema.TaggedError<
+  DesktopApplicationMenuActionError,
+  { readonly brand: unique symbol }
+>()("DesktopApplicationMenuActionError", {
+  action: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Desktop menu action "${this.action}" failed.`;
   }
@@ -64,7 +64,6 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
     return;
   }
 
-  // Opening a window before backend confirmation can strand it on failed auth bootstrap.
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.activate;
   const state = yield* updates.check("menu");
@@ -139,7 +138,6 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
 const make = Effect.gen(function* () {
   const electronMenu = yield* ElectronMenu.ElectronMenu;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const updates = yield* DesktopUpdates.DesktopUpdates;
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const appName = environment.displayName;
@@ -161,9 +159,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const configure: Effect.Effect<void> = Effect.gen(function* () {
-    const { channel } = yield* updates.getState;
-
+  const configure = Effect.gen(function* () {
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", checkForUpdatesFromMenu(appName));
     };
@@ -173,28 +169,10 @@ const make = Effect.gen(function* () {
     const newNoteClick = () => {
       runMenuEffect("new-note", dispatchMenuAction("new-note"));
     };
-    // The menu rebuilds after every attempt so the radio reflects the channel actually in effect.
-    const channelItem = (
-      value: DesktopUpdateChannel,
-      label: string,
-    ): Electron.MenuItemConstructorOptions => ({
-      label,
-      type: "radio",
-      checked: channel === value,
-      click: () => {
-        runMenuEffect(
-          `set-update-channel-${value}`,
-          updates.setChannel(value).pipe(Effect.ensuring(configure)),
-        );
-      },
-    });
-    const updateItems: Electron.MenuItemConstructorOptions[] = [
-      { label: "Check for Updates...", click: checkForUpdatesClick },
-      {
-        label: "Update Channel",
-        submenu: [channelItem("latest", "Latest"), channelItem("prerelease", "Prerelease")],
-      },
-    ];
+    const checkForUpdatesItem: Electron.MenuItemConstructorOptions = {
+      label: "Check for Updates...",
+      click: checkForUpdatesClick,
+    };
     const settingsItem: Electron.MenuItemConstructorOptions = {
       label: "Settings...",
       accelerator: "CmdOrCtrl+,",
@@ -208,7 +186,7 @@ const make = Effect.gen(function* () {
         label: appName,
         submenu: [
           { role: "about", label: `About ${appName}` },
-          ...updateItems,
+          checkForUpdatesItem,
           { type: "separator" },
           settingsItem,
           { type: "separator" },
@@ -251,7 +229,7 @@ const make = Effect.gen(function* () {
       },
       { role: "windowMenu" },
     );
-    if (!isMac) template.push({ role: "help", submenu: updateItems });
+    if (!isMac) template.push({ role: "help", submenu: [checkForUpdatesItem] });
 
     yield* electronMenu.setApplicationMenu(template);
   }).pipe(Effect.withSpan("desktop.menu.configure"));

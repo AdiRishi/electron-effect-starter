@@ -20,10 +20,10 @@ const WorkspaceCatalog = Schema.Struct({
 });
 const decodeWorkspaceCatalog = Schema.decodeUnknownEffect(WorkspaceCatalog);
 
-export class SyncReposGitError extends Schema.TaggedError<SyncReposGitError>()(
-  "SyncReposGitError",
-  { ref: Schema.String, exitCode: Schema.Number },
-) {
+export class SyncReposGitError extends Schema.TaggedError<
+  SyncReposGitError,
+  { readonly brand: unique symbol }
+>()("SyncReposGitError", { ref: Schema.String, exitCode: Schema.Number }) {
   override get message(): string {
     return `git subtree pull of ${EFFECT_PREFIX} at ${this.ref} exited with code ${this.exitCode}.`;
   }

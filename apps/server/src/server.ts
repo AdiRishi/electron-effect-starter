@@ -36,17 +36,16 @@ import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgr
 import * as NotesRepository from "./persistence/Notes.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ServerActivation from "./serverActivation.ts";
-import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerLogger from "./serverLogger.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import * as Ws from "./ws.ts";
 
-export class ServerControlChannelError extends Schema.TaggedError<ServerControlChannelError>()(
-  "ServerControlChannelError",
-  { fd: Schema.Number, cause: Schema.Defect() },
-) {}
+export class ServerControlChannelError extends Schema.TaggedError<
+  ServerControlChannelError,
+  { readonly brand: unique symbol }
+>()("ServerControlChannelError", { fd: Schema.Number, cause: Schema.Defect() }) {}
 
 // The desktop reads JSON lines; one line under PIPE_BUF never arrives split.
 const SERVER_READY_LINE = '{"type":"serverReady"}\n';
@@ -73,6 +72,9 @@ const layerHttpServer = Layer.unwrap(
         port: config.port,
         // WebSocket scope finalizers already close connections gracefully.
         gracefulShutdownTimeout: 0,
+        // Context takeover stays on (the ws default), so frames share one compression window and
+        // small frames compress well too.
+        websocket: { perMessageDeflate: true },
       },
     );
   }),
@@ -90,7 +92,7 @@ export const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(ServerEnvironment.layer),
 );
 
-const layerDomain = Layer.mergeAll(layerAuth, NotesService.layer, ServerLifecycleEvents.layer).pipe(
+const layerDomain = Layer.mergeAll(layerAuth, NotesService.layer).pipe(
   Layer.provideMerge(layerRepositories),
 );
 

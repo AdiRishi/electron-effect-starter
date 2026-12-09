@@ -19,6 +19,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
@@ -48,30 +49,30 @@ export type SessionChange =
   | { readonly type: "clientRemoved"; readonly sessionId: AuthSessionId };
 
 /** The presented credential does not name a live session. The reason stays server-side. */
-export class SessionCredentialInvalidError extends Schema.TaggedError<SessionCredentialInvalidError>()(
-  "SessionCredentialInvalidError",
-  {
-    reason: Schema.Literals([
-      "malformed",
-      "bad_signature",
-      "bad_payload",
-      "expired",
-      "unknown_session",
-      "revoked",
-      "wrong_audience",
-    ]),
-    sessionId: Schema.optionalKey(AuthSessionId),
-  },
-) {
+export class SessionCredentialInvalidError extends Schema.TaggedError<
+  SessionCredentialInvalidError,
+  { readonly brand: unique symbol }
+>()("SessionCredentialInvalidError", {
+  reason: Schema.Literals([
+    "malformed",
+    "bad_signature",
+    "bad_payload",
+    "expired",
+    "unknown_session",
+    "revoked",
+    "wrong_audience",
+  ]),
+  sessionId: Schema.optionalKey(AuthSessionId),
+}) {
   override get message(): string {
     return `Session credential rejected (${this.reason}).`;
   }
 }
 
-export class SessionStoreError extends Schema.TaggedError<SessionStoreError>()(
-  "SessionStoreError",
-  { operation: Schema.String, cause: Schema.Defect() },
-) {
+export class SessionStoreError extends Schema.TaggedError<
+  SessionStoreError,
+  { readonly brand: unique symbol }
+>()("SessionStoreError", { operation: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Session store failed to ${this.operation}.`;
   }
@@ -88,6 +89,8 @@ export interface SessionStoreShape {
     readonly scopes: AuthScopes;
     readonly client: AuthClientMetadata;
     readonly ttl?: Duration.Duration;
+    /** Revoked in the same transaction that creates the new session. */
+    readonly replaceSessionId?: AuthSessionId;
   }) => Effect.Effect<IssuedSession, SessionStoreError>;
   readonly verify: (
     token: string,
@@ -107,8 +110,8 @@ export interface SessionStoreShape {
   readonly listActive: (
     currentSessionId: AuthSessionId | undefined,
   ) => Effect.Effect<ReadonlyArray<AuthClientSession>, SessionStoreError>;
+  /** False when no live session has this ID. */
   readonly revoke: (sessionId: AuthSessionId) => Effect.Effect<boolean, SessionStoreError>;
-  readonly revokeAllExcept: (sessionId: AuthSessionId) => Effect.Effect<number, SessionStoreError>;
   /**
    * Changes to the client session list. Subscribe before reading a snapshot so no change falls
    * between them. `current` is always false; the subscriber knows its own session.
@@ -125,8 +128,8 @@ export class SessionStore extends Context.Service<SessionStore, SessionStoreShap
 ) {}
 
 const SIGNING_SECRET_NAME = "server-signing-key";
-export const DEFAULT_SESSION_TTL = Duration.days(30);
-export const WEBSOCKET_TICKET_TTL = Duration.minutes(5);
+const DEFAULT_SESSION_TTL = Duration.days(30);
+const WEBSOCKET_TICKET_TTL = Duration.minutes(5);
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literal(1),
@@ -188,6 +191,9 @@ const make = Effect.gen(function* () {
   );
   const connectedRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changes = yield* PubSub.unbounded<SessionChange>();
+  // A session write and the change it publishes happen under one permit, so a state read before a
+  // revocation can never publish after that revocation's clientRemoved.
+  const publishLock = yield* Semaphore.make(1);
 
   const sign = Effect.fnUntraced(function* (encodedClaims: string) {
     const payload = Base64Url.encode(utf8.encode(encodedClaims));
@@ -238,6 +244,14 @@ const make = Effect.gen(function* () {
     expiresAt: record.expiresAt,
   });
 
+  const forgetConnections = (sessionIds: ReadonlyArray<AuthSessionId>) =>
+    Ref.update(connectedRef, (current) => {
+      const next = new Map(current);
+      for (const sessionId of sessionIds) next.delete(sessionId);
+      return next;
+    });
+
+  /** Callers hold `publishLock`. */
   const publishSessionState = Effect.fnUntraced(function* (sessionId: AuthSessionId) {
     const row = yield* readSession(sessionId);
     const connected = (yield* Ref.get(connectedRef)).has(sessionId);
@@ -264,18 +278,32 @@ const make = Effect.gen(function* () {
     );
     const issuedAt = yield* DateTime.now;
     const expiresAt = DateTime.addDuration(issuedAt, input.ttl ?? DEFAULT_SESSION_TTL);
-    yield* sessions
-      .create({
-        sessionId,
-        subject: input.subject,
-        role: input.role,
-        method: input.method,
-        scopes: input.scopes,
-        client: input.client,
-        issuedAt,
-        expiresAt,
-      })
-      .pipe(Effect.mapError(storeError("issue")));
+    const record = {
+      sessionId,
+      subject: input.subject,
+      role: input.role,
+      method: input.method,
+      scopes: input.scopes,
+      client: input.client,
+      issuedAt,
+      expiresAt,
+    };
+    const { replaceSessionId } = input;
+    yield* publishLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (replaceSessionId === undefined) {
+          yield* sessions.create(record).pipe(Effect.mapError(storeError("issue")));
+        } else if (
+          yield* sessions
+            .createReplacing(record, replaceSessionId)
+            .pipe(Effect.mapError(storeError("issue")))
+        ) {
+          yield* forgetConnections([replaceSessionId]);
+          yield* PubSub.publish(changes, { type: "clientRemoved", sessionId: replaceSessionId });
+        }
+        yield* publishSessionState(sessionId).pipe(Effect.ignore({ log: true }));
+      }),
+    );
     const claims = yield* encodeSessionClaims({
       v: 1,
       kind: "session",
@@ -288,7 +316,6 @@ const make = Effect.gen(function* () {
       exp: expiresAt.epochMilliseconds,
     }).pipe(Effect.mapError(storeError("issue")));
     const token = yield* sign(claims);
-    yield* publishSessionState(sessionId).pipe(Effect.ignore({ log: true }));
     return {
       sessionId,
       token,
@@ -357,13 +384,6 @@ const make = Effect.gen(function* () {
     return rows.map((row) => toClientSession(row, connected.has(row.sessionId), currentSessionId));
   });
 
-  const forgetConnections = (sessionIds: ReadonlyArray<AuthSessionId>) =>
-    Ref.update(connectedRef, (current) => {
-      const next = new Map(current);
-      for (const sessionId of sessionIds) next.delete(sessionId);
-      return next;
-    });
-
   const revoke = Effect.fn("SessionStore.revoke")(function* (sessionId: AuthSessionId) {
     const revokedAt = yield* DateTime.now;
     const revoked = yield* sessions
@@ -374,22 +394,7 @@ const make = Effect.gen(function* () {
       yield* PubSub.publish(changes, { type: "clientRemoved", sessionId });
     }
     return revoked;
-  });
-
-  const revokeAllExcept = Effect.fn("SessionStore.revokeAllExcept")(function* (
-    sessionId: AuthSessionId,
-  ) {
-    const revokedAt = yield* DateTime.now;
-    const revokedIds = yield* sessions
-      .revokeAllExcept(sessionId, revokedAt)
-      .pipe(Effect.mapError(storeError("revoke other sessions")));
-    yield* forgetConnections(revokedIds);
-    yield* PubSub.publishAll(
-      changes,
-      revokedIds.map((id) => ({ type: "clientRemoved" as const, sessionId: id })),
-    );
-    return revokedIds.length;
-  });
+  }, publishLock.withPermits(1));
 
   const awaitInvalidation = Effect.fn("SessionStore.awaitInvalidation")(function* (
     sessionId: AuthSessionId,
@@ -423,6 +428,7 @@ const make = Effect.gen(function* () {
               Effect.flatMap((at) => sessions.setLastConnectedAt(sessionId, at)),
               Effect.mapError(storeError("mark connected")),
               Effect.andThen(publishSessionState(sessionId)),
+              publishLock.withPermits(1),
             )
           : Effect.void,
       ),
@@ -441,7 +447,7 @@ const make = Effect.gen(function* () {
       return [remaining <= 0, next] as const;
     }).pipe(
       Effect.flatMap((lastConnection) =>
-        lastConnection ? publishSessionState(sessionId) : Effect.void,
+        lastConnection ? publishLock.withPermits(1)(publishSessionState(sessionId)) : Effect.void,
       ),
       Effect.catchCause((cause) =>
         Effect.logError("Failed to publish a disconnected session update.", { sessionId, cause }),
@@ -456,7 +462,6 @@ const make = Effect.gen(function* () {
     verifyWebSocketTicket,
     listActive,
     revoke,
-    revokeAllExcept,
     subscribeChanges: PubSub.subscribe(changes),
     awaitInvalidation,
     markConnected,

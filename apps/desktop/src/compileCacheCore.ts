@@ -162,9 +162,10 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
 }
 
 /**
- * Loads the packaged server bundle under the packaged engine and records its compile cache in
- * `<resources>/server-compile-cache`. The server prints its version and exits, so this must run
- * in a dedicated process.
+ * Loads every packaged server module under the packaged engine and records their compile cache
+ * in `<resources>/server-compile-cache`. The bundle defers its work behind `import.meta.main` and
+ * its chunks have no top-level effects, so importing them compiles without starting a server.
+ * Enabling the cache affects the whole process, so this must run in a dedicated one.
  */
 export async function generatePreparedServerCache(resourcesInput: string): Promise<void> {
   const resources = NodeFS.realpathSync(resourcesInput);
@@ -180,34 +181,27 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) {
     throw new Error("Cannot enable the release compile cache");
   }
+  const active = NodeModule.getCompileCacheDir();
+  if (!active) throw new Error("The release compile cache is not active");
 
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    NodeModule.flushCompileCache();
-    const active = NodeModule.getCompileCacheDir();
-    if (!active) throw new Error("The release compile cache is not active");
-    const entries = NodeFS.readdirSync(dist)
-      .filter((file) => file.endsWith(".mjs"))
-      .flatMap((file) => {
-        const key = cacheKey(active, NodePath.join(dist, file));
-        if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
-        NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-        return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
-      });
-    if (!entries.some((candidate) => candidate.module.endsWith("/bin.mjs"))) {
-      throw new Error("Packaged engine cache key format is unsupported");
-    }
-    NodeFS.writeFileSync(
-      NodePath.join(prepared, "manifest.json"),
-      JSON.stringify({ format: 1, runtime: runtimeIdentity(), entries }),
-    );
-    NodeFS.rmSync(active, { recursive: true, force: true });
-  };
+  const modules = NodeFS.readdirSync(dist).filter((file) => file.endsWith(".mjs"));
+  for (const file of modules) {
+    await import(NodeURL.pathToFileURL(NodePath.join(dist, file)).href);
+  }
+  NodeModule.flushCompileCache();
 
-  process.once("exit", finish);
-  process.argv = [process.argv[0] ?? process.execPath, entry, "--version"];
-  await import(NodeURL.pathToFileURL(entry).href);
-  finish();
+  const entries = modules.flatMap((file) => {
+    const key = cacheKey(active, NodePath.join(dist, file));
+    if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
+    NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
+    return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
+  });
+  if (entries.length !== modules.length) {
+    throw new Error("Packaged engine cache key format is unsupported");
+  }
+  NodeFS.writeFileSync(
+    NodePath.join(prepared, "manifest.json"),
+    JSON.stringify({ format: 1, runtime: runtimeIdentity(), entries }),
+  );
+  NodeFS.rmSync(active, { recursive: true, force: true });
 }

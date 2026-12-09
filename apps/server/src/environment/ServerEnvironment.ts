@@ -15,10 +15,10 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 
-export class ServerEnvironmentIdError extends Schema.TaggedError<ServerEnvironmentIdError>()(
-  "ServerEnvironmentIdError",
-  { environmentIdPath: Schema.String, cause: Schema.Defect() },
-) {
+export class ServerEnvironmentIdError extends Schema.TaggedError<
+  ServerEnvironmentIdError,
+  { readonly brand: unique symbol }
+>()("ServerEnvironmentIdError", { environmentIdPath: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Could not read or create the server environment ID at ${this.environmentIdPath}.`;
   }

@@ -21,113 +21,62 @@ const PLATFORM_LABELS = { mac: "macOS", win: "Windows" } as const satisfies Reco
   string
 >;
 
-export interface UpdateManifestMergePlan {
+/**
+ * electron-builder names the macOS feed `latest-mac.yml` for every arch, and the Windows feed
+ * `latest.yml`. Release jobs suffix the colliding copies (`latest-mac-x64.yml`,
+ * `latest-win-<arch>.yml`) so both survive the artifact upload. Linux feeds already carry the
+ * arch in their names and pass through untouched.
+ */
+const MERGES = [
+  {
+    platform: "mac",
+    primary: "latest-mac.yml",
+    secondary: "latest-mac-x64.yml",
+    output: "latest-mac.yml",
+  },
+  {
+    platform: "win",
+    primary: "latest-win-x64.yml",
+    secondary: "latest-win-arm64.yml",
+    output: "latest.yml",
+  },
+] as const satisfies ReadonlyArray<{
   readonly platform: UpdateManifestPlatform;
   readonly primary: string;
   readonly secondary: string;
   readonly output: string;
-}
+}>;
 
-export class UpdateManifestPlanError extends Schema.TaggedError<UpdateManifestPlanError>()(
-  "UpdateManifestPlanError",
-  {
-    releaseAssetsDir: Schema.String,
-    detail: Schema.String,
-  },
-) {
+export class UpdateManifestPlanError extends Schema.TaggedError<
+  UpdateManifestPlanError,
+  { readonly brand: unique symbol }
+>()("UpdateManifestPlanError", {
+  releaseAssetsDir: Schema.String,
+  detail: Schema.String,
+}) {
   override get message(): string {
     return `Cannot plan updater manifest merges in ${this.releaseAssetsDir}: ${this.detail}`;
   }
 }
 
-const pairArchitectures = Effect.fn("pairArchitectures")(function* (input: {
-  readonly releaseAssetsDir: string;
-  readonly platform: UpdateManifestPlatform;
-  readonly arm64: ReadonlyMap<string, string>;
-  readonly x64: ReadonlyMap<string, string>;
-}) {
-  const pairs: Array<{ readonly channel: string; readonly arm64: string; readonly x64: string }> =
-    [];
-  for (const channel of [...new Set([...input.arm64.keys(), ...input.x64.keys()])].toSorted()) {
-    const arm64 = input.arm64.get(channel);
-    const x64 = input.x64.get(channel);
-    if (arm64 === undefined || x64 === undefined) {
-      return yield* new UpdateManifestPlanError({
-        releaseAssetsDir: input.releaseAssetsDir,
-        detail: `${PLATFORM_LABELS[input.platform]} channel '${channel}' is missing its ${arm64 === undefined ? "arm64" : "x64"} manifest.`,
-      });
-    }
-    pairs.push({ channel, arm64, x64 });
-  }
-  return pairs;
-});
-
-/**
- * electron-builder names the macOS feed `<channel>-mac.yml` for every arch, and the Windows feed
- * `<channel>.yml`. Release jobs suffix the colliding copies (`-mac-x64.yml`, `-win-<arch>.yml`)
- * so both survive the artifact upload; this pairs them back up. Linux feeds already carry the
- * arch in their names and pass through untouched.
- */
-export const planUpdateManifestMerges = Effect.fn("planUpdateManifestMerges")(function* (
+/** A release without both architectures of a platform, such as an unsigned macOS one, has nothing to merge. */
+const planUpdateManifestMerges = Effect.fn("planUpdateManifestMerges")(function* (
   releaseAssetsDir: string,
   fileNames: ReadonlyArray<string>,
 ) {
-  const macArm64 = new Map<string, string>();
-  const macX64 = new Map<string, string>();
-  const winArm64 = new Map<string, string>();
-  const winX64 = new Map<string, string>();
-
-  for (const fileName of fileNames) {
-    if (fileName.startsWith("builder-debug")) continue;
-
-    const macX64Match = /^(.+)-mac-x64\.yml$/u.exec(fileName);
-    if (macX64Match?.[1] !== undefined) {
-      macX64.set(macX64Match[1], fileName);
-      continue;
+  const present = new Set(fileNames);
+  const plans: Array<(typeof MERGES)[number]> = [];
+  for (const merge of MERGES) {
+    const hasPrimary = present.has(merge.primary);
+    const hasSecondary = present.has(merge.secondary);
+    if (!hasPrimary && !hasSecondary) continue;
+    if (!hasPrimary || !hasSecondary) {
+      return yield* new UpdateManifestPlanError({
+        releaseAssetsDir,
+        detail: `the ${PLATFORM_LABELS[merge.platform]} feed is missing ${hasPrimary ? merge.secondary : merge.primary}.`,
+      });
     }
-    const macArm64Match = /^(.+)-mac\.yml$/u.exec(fileName);
-    if (macArm64Match?.[1] !== undefined) {
-      macArm64.set(macArm64Match[1], fileName);
-      continue;
-    }
-    const winMatch = /^(.+)-win-(arm64|x64)\.yml$/u.exec(fileName);
-    if (winMatch?.[1] !== undefined) {
-      (winMatch[2] === "arm64" ? winArm64 : winX64).set(winMatch[1], fileName);
-    }
-  }
-
-  const macPairs = yield* pairArchitectures({
-    releaseAssetsDir,
-    platform: "mac",
-    arm64: macArm64,
-    x64: macX64,
-  });
-  const winPairs = yield* pairArchitectures({
-    releaseAssetsDir,
-    platform: "win",
-    arm64: winArm64,
-    x64: winX64,
-  });
-
-  const plans = [
-    ...macPairs.map(({ arm64, x64 }): UpdateManifestMergePlan => ({
-      platform: "mac",
-      primary: arm64,
-      secondary: x64,
-      output: arm64,
-    })),
-    ...winPairs.map(({ channel, arm64, x64 }): UpdateManifestMergePlan => ({
-      platform: "win",
-      primary: x64,
-      secondary: arm64,
-      output: `${channel}.yml`,
-    })),
-  ];
-  if (plans.length === 0) {
-    return yield* new UpdateManifestPlanError({
-      releaseAssetsDir,
-      detail: "no per-architecture updater manifests were found.",
-    });
+    plans.push(merge);
   }
   return plans;
 });
@@ -196,7 +145,7 @@ const mergeUpdateManifestsCommand = Command.make(
   ({ releaseAssetsDir }) => mergeReleaseUpdateManifests(releaseAssetsDir),
 ).pipe(
   Command.withDescription(
-    "Merge per-architecture macOS and Windows updater manifests into one feed per channel.",
+    "Merge per-architecture macOS and Windows updater manifests into one feed per platform.",
   ),
 );
 

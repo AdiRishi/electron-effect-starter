@@ -11,8 +11,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import Migration0001 from "./Migrations/001_init.ts";
+import Migration0002 from "./Migrations/002_notes.ts";
 
-const migrationEntries = [[1, "init", Migration0001]] as const;
+const migrationEntries = [
+  [1, "init", Migration0001],
+  [2, "notes", Migration0002],
+] as const;
 
 const manifestNames = new Map<number, string>(migrationEntries.map(([id, name]) => [id, name]));
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
@@ -46,7 +50,7 @@ const readLedger = Effect.fn("Migrations.readLedger")(function* () {
  * The migrator skips every id up to the highest recorded one regardless of name, so a ledger
  * written by a different build could silently skip schema this build needs.
  */
-export function skippedMigrations(recorded: ReadonlyArray<RecordedMigration>): Array<string> {
+function skippedMigrations(recorded: ReadonlyArray<RecordedMigration>): Array<string> {
   const latestRecordedId = Math.max(0, ...recorded.map((row) => row.migration_id));
   const recordedNames = new Map(recorded.map((row) => [row.migration_id, row.name]));
   return migrationEntries.flatMap(([id, name]) => {

@@ -116,19 +116,17 @@ const escapeExecTarget = (value: string) =>
 export function renderDesktopEntry(input: {
   readonly displayName: string;
   readonly execTarget: string;
-  readonly scheme: string;
-  readonly iconPath?: string;
+  readonly iconPath: string;
 }): string {
   return [
     "[Desktop Entry]",
     "Type=Application",
     `Name=${escapeDesktopEntryString(input.displayName)}`,
-    `Exec=${escapeDesktopEntryString(escapeExecTarget(input.execTarget))} %U`,
-    ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
+    `Exec=${escapeDesktopEntryString(escapeExecTarget(input.execTarget))}`,
+    `Icon=${escapeDesktopEntryString(input.iconPath)}`,
     "Terminal=false",
     "NoDisplay=true",
     "StartupNotify=false",
-    `MimeType=x-scheme-handler/${input.scheme};`,
     "",
   ].join("\n");
 }

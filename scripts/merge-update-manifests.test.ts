@@ -107,31 +107,28 @@ it.layer(NodeServices.layer)("merge-update-manifests", (it) => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("merges per-arch Windows manifests into <channel>.yml for each channel", () =>
+    it.effect("merges both Windows architectures into latest.yml", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* withReleaseDir({
           "latest-mac.yml": macArm64,
           "latest-mac-x64.yml": macX64,
-          "prerelease-win-arm64.yml": winManifest("1.3.0-beta.1", "arm64"),
-          "prerelease-win-x64.yml": winManifest("1.3.0-beta.1", "x64"),
+          "latest-win-arm64.yml": winManifest("1.3.0", "arm64"),
+          "latest-win-x64.yml": winManifest("1.3.0", "x64"),
           "builder-debug-win-x64.yml": "x64:\n  firstOrDefaultFilePatterns: []\n",
         });
 
         yield* mergeReleaseUpdateManifests(dir);
 
-        const merged = yield* readYaml(dir, "prerelease.yml");
+        const merged = yield* readYaml(dir, "latest.yml");
         assert.deepStrictEqual(
           merged.files.map((file) => file.url),
-          [
-            "Electron-Effect-Starter-1.3.0-beta.1-x64.exe",
-            "Electron-Effect-Starter-1.3.0-beta.1-arm64.exe",
-          ],
+          ["Electron-Effect-Starter-1.3.0-x64.exe", "Electron-Effect-Starter-1.3.0-arm64.exe"],
         );
         assert.deepStrictEqual((yield* fs.readDirectory(dir)).toSorted(), [
           "builder-debug-win-x64.yml",
           "latest-mac.yml",
-          "prerelease.yml",
+          "latest.yml",
         ]);
       }).pipe(Effect.scoped),
     );
@@ -160,8 +157,29 @@ it.layer(NodeServices.layer)("merge-update-manifests", (it) => {
         const error = yield* Effect.flip(mergeReleaseUpdateManifests(dir));
 
         assert.equal(error._tag, "UpdateManifestPlanError");
-        assert.include(error.message, "missing its x64 manifest");
+        assert.include(error.message, "missing latest-mac-x64.yml");
         assert.deepStrictEqual(yield* fs.readDirectory(dir), ["latest-mac.yml"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("leaves a release without per-architecture manifests unchanged", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* withReleaseDir({
+          "latest-linux.yml": linuxManifest,
+          "latest.yml": winManifest("1.2.0", "x64"),
+        });
+
+        yield* mergeReleaseUpdateManifests(dir);
+
+        assert.deepStrictEqual((yield* fs.readDirectory(dir)).toSorted(), [
+          "latest-linux.yml",
+          "latest.yml",
+        ]);
+        assert.deepStrictEqual(
+          (yield* readYaml(dir, "latest.yml")).files.map((file) => file.url),
+          ["Electron-Effect-Starter-1.2.0-x64.exe"],
+        );
       }).pipe(Effect.scoped),
     );
 

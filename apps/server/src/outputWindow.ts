@@ -8,7 +8,6 @@ const MAX_PENDING_CHUNKS = 8;
 // up to the window.
 const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.subscribeServerConfig,
-  WS_METHODS.subscribeServerLifecycle,
   WS_METHODS.subscribeAuthAccess,
   WS_METHODS.notesSubscribe,
 ]);

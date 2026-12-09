@@ -1,19 +1,11 @@
 import {
-  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DESKTOP_UPDATE_INSTALL_RECORD_FILE,
-  DESKTOP_UPDATE_RESTART_MARKER_FILE,
-  DesktopUpdateChannel,
-  DesktopUpdateInProgressMarker,
   DesktopUpdateInstallRecord,
-  DesktopUpdateRestartMarker,
-  type DesktopUpdateChannel as DesktopUpdateChannelValue,
   type DesktopUpdateState,
 } from "@starter/contracts";
 import { writeFileStringAtomically } from "@starter/shared/atomicWrite";
 import { compareSemverVersions } from "@starter/shared/semver";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -25,7 +17,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import type * as Scope from "effect/Scope";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -37,8 +29,6 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
-import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { allowsPrerelease, updaterChannelName } from "./updateChannels.ts";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -58,7 +48,7 @@ const AUTO_UPDATE_STARTUP_DELAY = Duration.seconds(15);
 const AUTO_UPDATE_POLL_INTERVAL = Duration.hours(1);
 const AUTO_UPDATE_RETRY_DELAY = Duration.minutes(2);
 
-type UpdateAction = "check" | "download" | "install" | "channel";
+type UpdateAction = "check" | "download" | "install";
 
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
@@ -70,51 +60,14 @@ const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressIn
 const InstallRecordJson = Schema.fromJsonString(DesktopUpdateInstallRecord);
 const decodeInstallRecord = Schema.decodeUnknownEffect(InstallRecordJson);
 const encodeInstallRecord = Schema.encodeEffect(InstallRecordJson);
-const encodeInProgressMarker = Schema.encodeEffect(
-  Schema.fromJsonString(DesktopUpdateInProgressMarker),
-);
-const encodeRestartMarker = Schema.encodeEffect(Schema.fromJsonString(DesktopUpdateRestartMarker));
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
-
-export class DesktopUpdateActionInProgressError extends Schema.TaggedError<DesktopUpdateActionInProgressError>()(
-  "DesktopUpdateActionInProgressError",
-  {
-    action: Schema.Literals(["check", "download", "install", "channel"]),
-    requestedChannel: DesktopUpdateChannel,
-  },
-) {
-  override get message(): string {
-    return `Cannot change the update channel to ${this.requestedChannel} while an update ${this.action} is in progress.`;
-  }
-}
-
-export class DesktopUpdateChannelPersistenceError extends Schema.TaggedError<DesktopUpdateChannelPersistenceError>()(
-  "DesktopUpdateChannelPersistenceError",
-  {
-    channel: DesktopUpdateChannel,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to persist the ${this.channel} update channel.`;
-  }
-}
-
-export const DesktopUpdateSetChannelError = Schema.Union([
-  DesktopUpdateActionInProgressError,
-  DesktopUpdateChannelPersistenceError,
-]);
-export type DesktopUpdateSetChannelError = typeof DesktopUpdateSetChannelError.Type;
 
 export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
   {
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly configure: Effect.Effect<void, never, Scope.Scope>;
-    readonly setChannel: (
-      channel: DesktopUpdateChannelValue,
-    ) => Effect.Effect<DesktopUpdateState, DesktopUpdateSetChannelError>;
     readonly check: (reason: string) => Effect.Effect<DesktopUpdateState>;
     readonly download: Effect.Effect<DesktopUpdateState>;
     readonly install: Effect.Effect<DesktopUpdateState>;
@@ -156,16 +109,21 @@ export function getAutoUpdateDisabledReason(args: {
   readonly appImage: boolean;
   readonly isDebPackage: boolean;
   readonly disabledByEnv: boolean;
-  readonly hasUpdateFeedConfig: boolean;
+  readonly hasAppUpdateYml: boolean;
+  readonly mockUpdates: boolean;
 }): string | null {
-  if (!args.hasUpdateFeedConfig) {
-    return "Automatic updates are not available because no update feed is configured.";
-  }
   if (args.isDevelopment || !args.isPackaged) {
     return "Automatic updates are only available in packaged production builds.";
   }
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the STARTER_DISABLE_AUTO_UPDATE setting.";
+  }
+  // Squirrel.Mac installs only signed updates, so unsigned macOS builds ship without a feed.
+  if (args.platform === "darwin" && !args.hasAppUpdateYml) {
+    return "Automatic updates on macOS require a signed release build.";
+  }
+  if (!args.hasAppUpdateYml && !args.mockUpdates) {
+    return "Automatic updates are not available because no update feed is configured.";
   }
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
     return "Automatic updates on Linux require the AppImage or the .deb package.";
@@ -173,9 +131,8 @@ export function getAutoUpdateDisabledReason(args: {
   return null;
 }
 
-/** The stable channel never offers a prerelease build, whatever the feed returns. */
-export const isOfferableVersion = (version: string, channel: DesktopUpdateChannelValue) =>
-  allowsPrerelease(channel) || !version.includes("-");
+/** A generic feed can list any build; only stable releases are offered. */
+const isStableVersion = (version: string) => !version.includes("-");
 
 function shouldBroadcastDownloadProgress(state: DesktopUpdateState, nextPercent: number) {
   if (state.status !== "downloading" || state.downloadPercent === null) return true;
@@ -197,7 +154,6 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
 
   const activeActionRef = yield* Ref.make(Option.none<UpdateAction>());
   const updaterConfiguredRef = yield* Ref.make(false);
@@ -206,10 +162,7 @@ const make = Effect.gen(function* () {
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
-    createInitialDesktopUpdateState(
-      environment.appVersion,
-      DesktopAppSettings.defaultUpdateChannelFor(environment.appVersion),
-    ),
+    createInitialDesktopUpdateState(environment.appVersion),
   );
 
   const setState = (state: DesktopUpdateState) =>
@@ -228,49 +181,32 @@ const make = Effect.gen(function* () {
       Option.isSome(active) && active.value === action ? Option.none() : active,
     );
 
-  const runtimeDir = path.join(environment.stateDir, "runtime");
-  const restartMarkerPath = path.join(runtimeDir, DESKTOP_UPDATE_RESTART_MARKER_FILE);
-  const inProgressMarkerPath = path.join(runtimeDir, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
-  const installRecordPath = path.join(runtimeDir, DESKTOP_UPDATE_INSTALL_RECORD_FILE);
-  const writeFile = (filePath: string, contents: string) =>
-    writeFileStringAtomically({ filePath, contents }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-  const removeFile = (filePath: string) =>
-    fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore);
+  const installRecordPath = path.join(
+    environment.stateDir,
+    "runtime",
+    DESKTOP_UPDATE_INSTALL_RECORD_FILE,
+  );
 
-  const writeInstallMarkers = Effect.fn("DesktopUpdates.writeInstallMarkers")(
+  const writeInstallRecord = Effect.fn("DesktopUpdates.writeInstallRecord")(
     function* (targetVersion: string) {
-      const now = yield* Clock.currentTimeMillis;
-      yield* writeFile(
-        restartMarkerPath,
-        yield* encodeRestartMarker({ targetVersion, writtenAt: now }),
-      );
-      yield* writeFile(
-        inProgressMarkerPath,
-        yield* encodeInProgressMarker({
-          startedAt: now,
-          expiresAt: now + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+      yield* writeFileStringAtomically({
+        filePath: installRecordPath,
+        contents: yield* encodeInstallRecord({
+          fromVersion: environment.appVersion,
+          targetVersion,
         }),
-      );
-      yield* writeFile(
-        installRecordPath,
-        yield* encodeInstallRecord({ fromVersion: environment.appVersion, targetVersion }),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
       );
     },
     Effect.catch((error) =>
-      logUpdaterWarning("could not write the update install markers", { error: error.message }),
+      logUpdaterWarning("could not write the update install record", { error: error.message }),
     ),
   );
-  const removeInstallMarkers = Effect.all(
-    [
-      removeFile(restartMarkerPath),
-      removeFile(inProgressMarkerPath),
-      removeFile(installRecordPath),
-    ],
-    { discard: true },
-  );
+  const removeInstallRecord = fileSystem
+    .remove(installRecordPath, { force: true })
+    .pipe(Effect.ignore);
 
   const readNotAppliedInstallVersion = fileSystem.readFileString(installRecordPath).pipe(
     Effect.flatMap(decodeInstallRecord),
@@ -302,20 +238,18 @@ const make = Effect.gen(function* () {
         appImage: Option.isSome(config.appImagePath),
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
-        hasUpdateFeedConfig: hasAppUpdateYml || config.mockUpdates,
+        hasAppUpdateYml,
+        mockUpdates: config.mockUpdates,
       }),
     );
   });
 
-  const baseUpdateState = (
-    channel: DesktopUpdateChannelValue,
-    disabledReason: Option.Option<string>,
-  ) =>
+  const baseUpdateState = (disabledReason: Option.Option<string>) =>
     Ref.get(notAppliedVersionRef).pipe(
       Effect.map((notApplied): DesktopUpdateState => {
         const enabled = Option.isNone(disabledReason);
         return {
-          ...createInitialDesktopUpdateState(environment.appVersion, channel),
+          ...createInitialDesktopUpdateState(environment.appVersion),
           enabled,
           status: enabled ? "idle" : "disabled",
           message: Option.match(disabledReason, {
@@ -329,16 +263,6 @@ const make = Effect.gen(function* () {
         };
       }),
     );
-
-  const applyUpdaterChannel = Effect.fn("DesktopUpdates.applyUpdaterChannel")(function* (
-    channel: DesktopUpdateChannelValue,
-  ) {
-    yield* electronUpdater.setChannel(updaterChannelName(channel));
-    yield* electronUpdater.setAllowPrerelease(allowsPrerelease(channel));
-    // An older build can lack migrations this one ran.
-    yield* electronUpdater.setAllowDowngrade(false);
-    yield* logUpdaterInfo("using update channel", { channel });
-  });
 
   const runCheck = Effect.fn("DesktopUpdates.runCheck")(function* (reason: string) {
     const state = yield* Ref.get(updateStateRef);
@@ -416,7 +340,7 @@ const make = Effect.gen(function* () {
     message: string,
   ) {
     yield* Ref.set(desktopState.quitting, false);
-    yield* removeInstallMarkers;
+    yield* removeInstallRecord;
     if (yield* Ref.getAndSet(backendWasRunningRef, false)) {
       yield* backend.start;
     }
@@ -451,7 +375,7 @@ const make = Effect.gen(function* () {
 
     yield* Ref.set(desktopState.quitting, true);
     yield* Effect.gen(function* () {
-      yield* writeInstallMarkers(targetVersion);
+      yield* writeInstallRecord(targetVersion);
       // stop clears desiredRunning, so record whether recovery must restart it first.
       yield* Ref.set(backendWasRunningRef, (yield* backend.snapshot).desiredRunning);
       // quitAndInstall can outrun scope finalizers; the backend must get its SIGTERM first.
@@ -476,7 +400,7 @@ const make = Effect.gen(function* () {
           ),
       ),
       Effect.onInterrupt(() =>
-        Ref.set(desktopState.quitting, false).pipe(Effect.andThen(removeInstallMarkers)),
+        Ref.set(desktopState.quitting, false).pipe(Effect.andThen(removeInstallRecord)),
       ),
       Effect.ensuring(finishAction("install")),
     );
@@ -555,10 +479,9 @@ const make = Effect.gen(function* () {
         Effect.fnUntraced(function* (info) {
           const state = yield* Ref.get(updateStateRef);
           const checkedAt = yield* currentIsoTimestamp;
-          if (!isOfferableVersion(info.version, state.channel)) {
-            yield* logUpdaterInfo("ignoring update outside the selected channel", {
+          if (!isStableVersion(info.version)) {
+            yield* logUpdaterInfo("ignoring a prerelease build from the update feed", {
               version: info.version,
-              channel: state.channel,
             });
             yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
             return;
@@ -620,18 +543,10 @@ const make = Effect.gen(function* () {
     decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (info) {
-          const state = yield* Ref.get(updateStateRef);
-          // A download can finish after a channel switch moved on; never offer that build.
-          if (!isOfferableVersion(info.version, state.channel)) {
-            if (state.status === "downloading") {
-              yield* setState(
-                reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),
-              );
-            }
-            return;
-          }
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
-          yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
+          yield* updateState((state) =>
+            reduceDesktopUpdateStateOnDownloadComplete(state, info.version),
+          );
           yield* logUpdaterInfo("update downloaded", { version: info.version });
         }),
       ),
@@ -654,7 +569,7 @@ const make = Effect.gen(function* () {
       });
     }
     // This launch is the relaunch an install promised, or a recovery from one that died.
-    yield* removeInstallMarkers;
+    yield* removeInstallRecord;
 
     if (config.mockUpdates) {
       yield* electronUpdater.setFeedURL({
@@ -663,15 +578,17 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const settings = yield* desktopSettings.get;
     const disabledReason = yield* resolveDisabledReason;
-    yield* setState(yield* baseUpdateState(settings.updateChannel, disabledReason));
+    yield* setState(yield* baseUpdateState(disabledReason));
     if (Option.isSome(disabledReason)) return;
     yield* Ref.set(updaterConfiguredRef, true);
 
     yield* electronUpdater.setAutoDownload(false);
     yield* electronUpdater.setAutoInstallOnAppQuit(false);
-    yield* applyUpdaterChannel(settings.updateChannel);
+    // electron-updater allows prereleases when the running version is one.
+    yield* electronUpdater.setAllowPrerelease(false);
+    // An older build can lack migrations this one ran.
+    yield* electronUpdater.setAllowDowngrade(false);
 
     yield* electronUpdater.on("checking-for-update", () => {
       runEffect(logUpdaterInfo("looking for updates"));
@@ -695,44 +612,9 @@ const make = Effect.gen(function* () {
     yield* startUpdatePollers;
   }).pipe(Effect.withSpan("DesktopUpdates.configure"));
 
-  const setChannel = Effect.fn("DesktopUpdates.setChannel")(function* (
-    nextChannel: DesktopUpdateChannelValue,
-  ) {
-    const activeAction = yield* Ref.modify(
-      activeActionRef,
-      (active): readonly [Option.Option<UpdateAction>, Option.Option<UpdateAction>] =>
-        Option.isSome(active) ? [active, active] : [Option.none(), Option.some("channel")],
-    );
-    if (Option.isSome(activeAction)) {
-      return yield* new DesktopUpdateActionInProgressError({
-        action: activeAction.value,
-        requestedChannel: nextChannel,
-      });
-    }
-    return yield* Effect.gen(function* () {
-      const state = yield* Ref.get(updateStateRef);
-      if (nextChannel === state.channel) return state;
-      yield* desktopSettings
-        .setUpdateChannel(nextChannel)
-        .pipe(
-          Effect.mapError(
-            (cause) => new DesktopUpdateChannelPersistenceError({ channel: nextChannel, cause }),
-          ),
-        );
-      const disabledReason = yield* resolveDisabledReason;
-      yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
-      if (Option.isNone(disabledReason) && (yield* Ref.get(updaterConfiguredRef))) {
-        yield* applyUpdaterChannel(nextChannel);
-        yield* runCheck("channel-change");
-      }
-      return yield* Ref.get(updateStateRef);
-    }).pipe(Effect.ensuring(finishAction("channel")));
-  });
-
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     configure,
-    setChannel,
     check: Effect.fn("DesktopUpdates.check")(function* (reason: string) {
       yield* checkForUpdates(reason);
       return yield* Ref.get(updateStateRef);

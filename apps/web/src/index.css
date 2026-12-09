@@ -18,6 +18,18 @@
   --ui-radius: 0.375rem;
 }
 
+/* Follows the theme setting: an explicit choice on the root, or the OS when the setting is "system". */
+@custom-variant dark {
+  &:where([data-color-scheme="dark"], [data-color-scheme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-color-scheme]), :root:not([data-color-scheme]) *) {
+      @slot;
+    }
+  }
+}
+
 [data-color-scheme="dark"] {
   color-scheme: dark;
 }

@@ -33,23 +33,23 @@ const DESKTOP_BACKEND_BIND_HOST = "127.0.0.1";
 const DESKTOP_BACKEND_CONTROL_FD = 4;
 const DESKTOP_ENV_PREFIX = "STARTER_";
 
-export class DesktopBackendPortUnavailableError extends Schema.TaggedError<DesktopBackendPortUnavailableError>()(
-  "DesktopBackendPortUnavailableError",
-  {
-    startPort: Schema.Int,
-    maxPort: Schema.Int,
-    hosts: Schema.Array(Schema.String),
-  },
-) {
+export class DesktopBackendPortUnavailableError extends Schema.TaggedError<
+  DesktopBackendPortUnavailableError,
+  { readonly brand: unique symbol }
+>()("DesktopBackendPortUnavailableError", {
+  startPort: Schema.Int,
+  maxPort: Schema.Int,
+  hosts: Schema.Array(Schema.String),
+}) {
   override get message(): string {
     return `No desktop backend port is available on hosts ${this.hosts.join(", ")} between ${this.startPort} and ${this.maxPort}.`;
   }
 }
 
-export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedError<DesktopDevelopmentBackendPortRequiredError>()(
-  "DesktopDevelopmentBackendPortRequiredError",
-  {},
-) {
+export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedError<
+  DesktopDevelopmentBackendPortRequiredError,
+  { readonly brand: unique symbol }
+>()("DesktopDevelopmentBackendPortRequiredError", {}) {
   override get message(): string {
     return "STARTER_PORT is required in desktop development so the Vite proxy can reach the server.";
   }

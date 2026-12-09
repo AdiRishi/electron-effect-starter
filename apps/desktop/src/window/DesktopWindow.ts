@@ -47,7 +47,6 @@ export class DesktopWindow extends Context.Service<
     readonly ensureMain: Effect.Effect<Option.Option<Electron.BrowserWindow>, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
-    readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
     readonly dispatchMenuAction: (
       action: DesktopMenuAction,
@@ -181,7 +180,6 @@ const make = Effect.gen(function* () {
   const electronTheme = yield* ElectronTheme.ElectronTheme;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const backendReadyRef = yield* Ref.make(false);
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -508,13 +506,10 @@ const make = Effect.gen(function* () {
     return yield* createWindow();
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("DesktopWindow.ensureMain"));
 
-  const createMainIfBackendReady = Effect.gen(function* () {
-    if (!(yield* Ref.get(backendReadyRef))) return;
-    yield* ensureMain;
-  });
-
   return DesktopWindow.of({
     ensureMain,
+    // The renderer waits for the backend itself and reports a failed start, so a window can
+    // open whatever state the backend is in.
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
       const existingWindow = yield* electronWindow.currentMainOrFirst;
@@ -522,14 +517,12 @@ const make = Effect.gen(function* () {
         yield* electronWindow.reveal(existingWindow.value);
         return;
       }
-      yield* createMainIfBackendReady;
+      yield* ensureMain;
     }).pipe(Effect.withSpan("DesktopWindow.activate")),
     handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (httpBaseUrl) {
-      yield* Ref.set(backendReadyRef, true);
       yield* logWindowInfo("backend ready", { url: httpBaseUrl.href });
-      yield* createMainIfBackendReady;
+      yield* ensureMain;
     }),
-    handleBackendNotReady: Ref.set(backendReadyRef, false),
     flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
       Effect.withSpan("DesktopWindow.flushMainWindowBounds"),
     ),

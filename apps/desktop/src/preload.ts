@@ -3,10 +3,14 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 
-const MENU_ACTIONS: ReadonlySet<string> = new Set<DesktopMenuAction>(["new-note", "open-settings"]);
+// The sandboxed preload cannot load the contracts runtime, so the type checks this list instead.
+const MENU_ACTIONS = {
+  "new-note": true,
+  "open-settings": true,
+} as const satisfies Record<DesktopMenuAction, true>;
 
 const isMenuAction = (value: unknown): value is DesktopMenuAction =>
-  typeof value === "string" && MENU_ACTIONS.has(value);
+  typeof value === "string" && Object.hasOwn(MENU_ACTIONS, value);
 
 const subscribe = <A>(
   channel: string,

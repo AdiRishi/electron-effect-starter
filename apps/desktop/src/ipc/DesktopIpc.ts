@@ -1,7 +1,5 @@
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -14,10 +12,6 @@ export interface DesktopIpcInvokeEvent {
   readonly senderFrame?: unknown;
 }
 
-export interface DesktopIpcSyncEvent extends DesktopIpcInvokeEvent {
-  returnValue: unknown;
-}
-
 export type DesktopIpcSenderGuard = (event: DesktopIpcInvokeEvent) => Effect.Effect<boolean>;
 
 export type DesktopIpcHandleListener = (
@@ -25,45 +19,39 @@ export type DesktopIpcHandleListener = (
   raw: unknown,
 ) => unknown | Promise<unknown>;
 
-export type DesktopIpcSyncListener = (event: DesktopIpcSyncEvent) => void;
-
 export interface DesktopIpcMain {
   removeHandler(channel: string): void;
   handle(channel: string, listener: DesktopIpcHandleListener): void;
-  removeAllListeners(channel: string): void;
-  on(channel: string, listener: DesktopIpcSyncListener): void;
 }
 
-export class DesktopIpcRegistrationError extends Schema.TaggedError<DesktopIpcRegistrationError>()(
-  "DesktopIpcRegistrationError",
-  {
-    handlerKind: Schema.Literals(["invoke", "sync"]),
-    channel: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class DesktopIpcRegistrationError extends Schema.TaggedError<
+  DesktopIpcRegistrationError,
+  { readonly brand: unique symbol }
+>()("DesktopIpcRegistrationError", {
+  channel: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
-    return `Failed to register the ${this.handlerKind} IPC handler for ${this.channel}.`;
+    return `Failed to register the IPC handler for ${this.channel}.`;
   }
 }
 
-export class DesktopIpcUnregistrationError extends Schema.TaggedError<DesktopIpcUnregistrationError>()(
-  "DesktopIpcUnregistrationError",
-  {
-    handlerKind: Schema.Literals(["invoke", "sync"]),
-    channel: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class DesktopIpcUnregistrationError extends Schema.TaggedError<
+  DesktopIpcUnregistrationError,
+  { readonly brand: unique symbol }
+>()("DesktopIpcUnregistrationError", {
+  channel: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
-    return `Failed to unregister the ${this.handlerKind} IPC handler for ${this.channel}.`;
+    return `Failed to unregister the IPC handler for ${this.channel}.`;
   }
 }
 
-export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<DesktopIpcUntrustedSenderError>()(
-  "DesktopIpcUntrustedSenderError",
-  { channel: Schema.String },
-) {
+export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<
+  DesktopIpcUntrustedSenderError,
+  { readonly brand: unique symbol }
+>()("DesktopIpcUntrustedSenderError", { channel: Schema.String }) {
   override get message(): string {
     return `Rejected ${this.channel} from a sender that is not the app window.`;
   }
@@ -80,19 +68,11 @@ export interface DesktopIpcMethod<E, R> {
   readonly handler: (raw: unknown, event?: DesktopIpcInvokeEvent) => Effect.Effect<unknown, E, R>;
 }
 
-export interface DesktopSyncIpcMethod<E, R> {
-  readonly channel: string;
-  readonly handler: () => Effect.Effect<unknown, E, R>;
-}
-
 export class DesktopIpc extends Context.Service<
   DesktopIpc,
   {
     readonly handle: <E, R>(
       input: DesktopIpcMethod<E, R>,
-    ) => Effect.Effect<void, DesktopIpcRegistrationError, R | Scope.Scope>;
-    readonly handleSync: <E, R>(
-      input: DesktopSyncIpcMethod<E, R>,
     ) => Effect.Effect<void, DesktopIpcRegistrationError, R | Scope.Scope>;
   }
 >()("@starter/desktop/ipc/DesktopIpc") {}
@@ -127,67 +107,12 @@ const make = (
               ),
             );
           },
-          catch: (cause) =>
-            new DesktopIpcRegistrationError({ handlerKind: "invoke", channel, cause }),
+          catch: (cause) => new DesktopIpcRegistrationError({ channel, cause }),
         }),
         () =>
           Effect.try({
             try: () => ipcMain.removeHandler(channel),
-            catch: (cause) =>
-              new DesktopIpcUnregistrationError({ handlerKind: "invoke", channel, cause }),
-          }).pipe(Effect.orDie),
-      );
-    }),
-
-    handleSync: Effect.fn("desktop.ipc.registerSync")(function* <E, R>({
-      channel,
-      handler,
-    }: DesktopSyncIpcMethod<E, R>) {
-      yield* Effect.annotateCurrentSpan({ channel });
-      const context = yield* Effect.context<R>();
-      const runSyncExit = Effect.runSyncExitWith(context);
-      const runFork = Effect.runForkWith(context);
-
-      yield* Effect.acquireRelease(
-        Effect.try({
-          try: () => {
-            ipcMain.removeAllListeners(channel);
-            // Throwing from this listener would surface as an uncaught main-process exception.
-            ipcMain.on(channel, (event) => {
-              const exit = runSyncExit(
-                Effect.gen(function* () {
-                  yield* Effect.annotateCurrentSpan({ channel });
-                  if (!(yield* isTrustedSender(event))) {
-                    yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
-                    return undefined;
-                  }
-                  return yield* handler();
-                }).pipe(
-                  Effect.annotateLogs({ channel }),
-                  Effect.withSpan("desktop.ipc.invokeSync"),
-                ),
-              );
-              if (Exit.isSuccess(exit)) {
-                event.returnValue = exit.value;
-                return;
-              }
-              event.returnValue = undefined;
-              runFork(
-                Effect.logError("Sync IPC handler failed.", {
-                  channel,
-                  cause: Cause.pretty(exit.cause),
-                }),
-              );
-            });
-          },
-          catch: (cause) =>
-            new DesktopIpcRegistrationError({ handlerKind: "sync", channel, cause }),
-        }),
-        () =>
-          Effect.try({
-            try: () => ipcMain.removeAllListeners(channel),
-            catch: (cause) =>
-              new DesktopIpcUnregistrationError({ handlerKind: "sync", channel, cause }),
+            catch: (cause) => new DesktopIpcUnregistrationError({ channel, cause }),
           }).pipe(Effect.orDie),
       );
     }),
@@ -283,54 +208,5 @@ export const makeIpcMethod = <
         Effect.flatMap(encode),
         Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
       ),
-  };
-};
-
-export interface DesktopSyncIpcMethodRegistration<
-  Result,
-  EncodedResult,
-  E,
-  R,
-  ResultDecodingServices = never,
-  ResultEncodingServices = never,
-> {
-  readonly channel: string;
-  readonly result: Schema.Codec<
-    Result,
-    EncodedResult,
-    ResultDecodingServices,
-    ResultEncodingServices
-  >;
-  readonly handler: () => Effect.Effect<Result, E, R>;
-}
-
-export const makeSyncIpcMethod = <
-  Result,
-  EncodedResult,
-  E,
-  R,
-  ResultDecodingServices = never,
-  ResultEncodingServices = never,
->(
-  method: DesktopSyncIpcMethodRegistration<
-    Result,
-    EncodedResult,
-    E,
-    R,
-    ResultDecodingServices,
-    ResultEncodingServices
-  >,
-): DesktopSyncIpcMethod<E | Schema.SchemaError, R | ResultEncodingServices> => {
-  const encode = Schema.encodeUnknownEffect(method.result);
-
-  return {
-    channel: method.channel,
-    handler: () =>
-      method
-        .handler()
-        .pipe(
-          Effect.flatMap(encode),
-          Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
-        ),
   };
 };

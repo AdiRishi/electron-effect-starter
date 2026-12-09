@@ -17,15 +17,13 @@ import {
   NotesStreamEvent,
   UpdateNoteInput,
 } from "./notes.ts";
-import { ServerConfig, ServerConfigStreamEvent, ServerLifecycleStreamEvent } from "./server.ts";
+import { ServerConfigStreamEvent } from "./server.ts";
 
 export const WS_PATH = "/ws";
 
 export const WS_METHODS = {
   serverProbe: "server.probe",
-  serverGetConfig: "server.getConfig",
   subscribeServerConfig: "subscribeServerConfig",
-  subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   notesList: "notes.list",
   notesCreate: "notes.create",
@@ -42,22 +40,9 @@ const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
   error: EnvironmentAuthorizationError,
 });
 
-const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
-  payload: Schema.Struct({}),
-  success: ServerConfig,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
   payload: Schema.Struct({}),
   success: ServerConfigStreamEvent,
-  error: EnvironmentAuthorizationError,
-  stream: true,
-});
-
-const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecycle, {
-  payload: Schema.Struct({}),
-  success: ServerLifecycleStreamEvent,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -100,15 +85,13 @@ const WsNotesSubscribeRpc = Rpc.make(WS_METHODS.notesSubscribe, {
 });
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
-  "starter/contracts/RpcScopeAuthorization",
+  "@starter/contracts/rpc/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
-  WsServerGetConfigRpc,
   WsSubscribeServerConfigRpc,
-  WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsNotesListRpc,
   WsNotesCreateRpc,

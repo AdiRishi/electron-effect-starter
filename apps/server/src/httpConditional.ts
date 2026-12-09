@@ -1,7 +1,4 @@
-export function matchesIfNoneMatch(
-  ifNoneMatch: string | undefined,
-  etag: string | undefined,
-): boolean {
+function matchesIfNoneMatch(ifNoneMatch: string | undefined, etag: string | undefined): boolean {
   if (ifNoneMatch === undefined || etag === undefined) return false;
   const target = etag.trim().replace(/^W\//i, "");
   if (target.length === 0) return false;

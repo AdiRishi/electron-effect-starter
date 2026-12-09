@@ -24,15 +24,15 @@ export interface UpdateManifest {
   readonly extras: Readonly<Record<string, UpdateManifestScalar>>;
 }
 
-export class UpdateManifestError extends Schema.TaggedError<UpdateManifestError>()(
-  "UpdateManifestError",
-  {
-    platformLabel: Schema.String,
-    operation: Schema.Literals(["parse", "merge"]),
-    detail: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class UpdateManifestError extends Schema.TaggedError<
+  UpdateManifestError,
+  { readonly brand: unique symbol }
+>()("UpdateManifestError", {
+  platformLabel: Schema.String,
+  operation: Schema.Literals(["parse", "merge"]),
+  detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Cannot ${this.operation} ${this.platformLabel} update manifests: ${this.detail}`;
   }

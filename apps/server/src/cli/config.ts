@@ -128,7 +128,7 @@ export const resolveStateLocation = Effect.fn("cli.config.resolveStateLocation")
     explicit || path.join(yield* HostProcess.HomeDirectory, DEFAULT_BASE_DIR_NAME),
   );
   const stateDir = path.join(baseDir, devUrl !== undefined && !explicit ? "dev" : "userdata");
-  return { baseDir, stateDir, devUrl };
+  return { stateDir, devUrl };
 });
 
 const rejectRunningServer = Effect.fn("cli.config.rejectRunningServer")(function* (
@@ -153,7 +153,6 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
   options: { readonly startupPresentation: ServerConfig.StartupPresentation },
 ) {
   const env = yield* EnvServerConfig;
-  const path = yield* Path.Path;
   const bootstrapFd = firstOf(Option.getOrUndefined(flags.bootstrapFd), env.bootstrapFd);
   const bootstrap =
     bootstrapFd === undefined
@@ -163,11 +162,10 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
   const mode =
     firstOf(Option.getOrUndefined(flags.mode), env.mode) ??
     (bootstrap === undefined ? "web" : "desktop");
-  const { baseDir, stateDir, devUrl } =
+  const { stateDir, devUrl } =
     bootstrap === undefined
       ? yield* resolveStateLocation(flags)
       : {
-          baseDir: path.dirname(bootstrap.stateDir),
           stateDir: bootstrap.stateDir,
           devUrl: bootstrap.devUrl === undefined ? undefined : new URL(bootstrap.devUrl),
         };
@@ -198,7 +196,6 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
     mode,
     port,
     host,
-    baseDir,
     ...paths,
     staticDir: devUrl === undefined ? yield* ServerConfig.resolveStaticDir() : undefined,
     devUrl,

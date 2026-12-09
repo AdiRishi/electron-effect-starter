@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { AuthScope } from "@starter/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,14 @@ const ttlFlag = Flag.String("ttl").pipe(
   Flag.optional,
 );
 
+const scopeFlag = Flag.Literals("scope", AuthScope.literals).pipe(
+  Flag.withDescription(
+    `Scope to grant. Repeat for several; replaces the default set: ${DEFAULT_CLIENT_SCOPES.join(", ")}. Granting auth:manage makes the link an owner link.`,
+  ),
+  Flag.atLeast(0),
+  Flag.map((scopes) => [...new Set(scopes.length > 0 ? scopes : DEFAULT_CLIENT_SCOPES)]),
+);
+
 const labelFlag = Flag.String("label").pipe(
   Flag.withDescription("Label shown in the server's list of pairing links."),
   Flag.optional,
@@ -34,6 +43,7 @@ export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   devUrl: devUrlFlag,
   ttl: ttlFlag,
+  scopes: scopeFlag,
   label: labelFlag,
 }).pipe(
   Command.withDescription("Print a one-time pairing link for the server running on this machine."),
@@ -57,7 +67,6 @@ export const pairCommand = Command.make("pair", {
         mode: "web",
         port: runtime.value.port,
         host: runtime.value.host || undefined,
-        baseDir: location.baseDir,
         ...paths,
         staticDir: undefined,
         devUrl: location.devUrl,
@@ -73,8 +82,8 @@ export const pairCommand = Command.make("pair", {
 
       const issued = yield* PairingGrantStore.PairingGrantStore.use((store) =>
         store.issueOneTimeToken({
-          role: "client",
-          scopes: DEFAULT_CLIENT_SCOPES,
+          role: flags.scopes.includes("auth:manage") ? "owner" : "client",
+          scopes: flags.scopes,
           subject: "cli-pairing",
           label: Option.getOrElse(flags.label, () => "starter pair"),
           ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
@@ -97,6 +106,7 @@ export const pairCommand = Command.make("pair", {
         [
           `Pairing URL: ${pairingUrl(baseUrl, issued.credential)}`,
           `Token: ${issued.credential}`,
+          `Scopes: ${issued.scopes.join(", ")}`,
           `Expires: ${DateTime.formatIso(issued.expiresAt)}`,
         ].join("\n"),
       );

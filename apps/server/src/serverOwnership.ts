@@ -17,12 +17,12 @@ import {
   type PersistedServerRuntimeState,
 } from "./serverRuntimeState.ts";
 
-export const OWNERSHIP_LOCK_FILE = "server-owner.sqlite";
+const OWNERSHIP_LOCK_FILE = "server-owner.sqlite";
 
-export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyRunningError>()(
-  "ServerAlreadyRunningError",
-  { stateDir: Schema.String },
-) {
+export class ServerAlreadyRunningError extends Schema.TaggedError<
+  ServerAlreadyRunningError,
+  { readonly brand: unique symbol }
+>()("ServerAlreadyRunningError", { stateDir: Schema.String }) {
   // A distinct exit code lets supervisors stop restarting an already-owned server.
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
@@ -31,10 +31,10 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   }
 }
 
-export class ServerOwnershipError extends Schema.TaggedError<ServerOwnershipError>()(
-  "ServerOwnershipError",
-  { stateDir: Schema.String, cause: Schema.Defect() },
-) {
+export class ServerOwnershipError extends Schema.TaggedError<
+  ServerOwnershipError,
+  { readonly brand: unique symbol }
+>()("ServerOwnershipError", { stateDir: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Could not acquire server ownership of ${this.stateDir}.`;
   }

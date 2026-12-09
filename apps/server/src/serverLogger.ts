@@ -1,4 +1,6 @@
+import { WS_TICKET_QUERY_PARAM } from "@starter/contracts";
 import { RotatingFileSink } from "@starter/shared/logging";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -11,11 +13,11 @@ const LOG_FILE_MAX_FILES = 5;
 
 // Request logs carry the upgrade URL with its WebSocket ticket, and errors can quote headers.
 const CREDENTIAL_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/([?&#](?:wsTicket|token)=)[^&#\s"']+/g, "$1[redacted]"],
+  [new RegExp(`([?&#](?:${WS_TICKET_QUERY_PARAM}|token)=)[^&#\\s"']+`, "g"), "$1[redacted]"],
   [/(Bearer\s+)[\w.~+/=-]+/gi, "$1[redacted]"],
 ];
 
-export const redactCredentials = (text: string): string =>
+const redactCredentials = (text: string): string =>
   CREDENTIAL_PATTERNS.reduce(
     (current, [pattern, replacement]) => current.replace(pattern, replacement),
     text,
@@ -28,10 +30,22 @@ const redactMessage = (message: unknown): unknown =>
       ? message.map(redactMessage)
       : message;
 
+// A failure's message, such as an HTTP error quoting the request URL, can carry a credential.
+const redactCause = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
+  if (cause.reasons.length === 0 || Cause.hasInterruptsOnly(cause)) return cause;
+  const pretty = Cause.pretty(cause);
+  const redacted = redactCredentials(pretty);
+  return redacted === pretty ? cause : Cause.die(new Error(redacted));
+};
+
 const consoleLogger = (): Logger.Logger<unknown, void> => {
   const pretty = Logger.consolePretty();
   return Logger.make((options) =>
-    pretty.log({ ...options, message: redactMessage(options.message) }),
+    pretty.log({
+      ...options,
+      message: redactMessage(options.message),
+      cause: redactCause(options.cause),
+    }),
   );
 };
 
@@ -42,6 +56,7 @@ const fileLogger = (filePath: string): Logger.Logger<unknown, void> => {
     maxBytes: LOG_FILE_MAX_BYTES,
     maxFiles: LOG_FILE_MAX_FILES,
   });
+  // Redacting the whole line also covers the cause and structured fields.
   return Logger.make((options) => {
     sink.write(`${redactCredentials(Logger.formatJson.log(options))}\n`);
   });

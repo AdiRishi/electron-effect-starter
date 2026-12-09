@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import {
   IsoDateTime,
+  isNonBlank,
   NonNegativeInt,
   PortSchema,
   PositiveInt,
@@ -11,15 +12,18 @@ import {
 // A supervisor must not restart a server refused by the state-directory owner.
 export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
 
+// Not trimmed: the server must use the exact bytes the desktop app generated.
+const BootstrapCredential = Schema.String.check(isNonBlank);
+
 /** What the desktop app hands the server it spawns. */
 export const DesktopBackendBootstrap = Schema.Struct({
   port: PortSchema,
   host: Schema.String,
-  desktopBootstrapToken: Schema.String,
+  desktopBootstrapToken: BootstrapCredential,
   // Derives rotating bootstrap tokens instead of trusting desktopBootstrapToken indefinitely.
-  desktopBootstrapSecret: Schema.String,
+  desktopBootstrapSecret: BootstrapCredential,
   // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready.
-  desktopReadinessSecret: Schema.String,
+  desktopReadinessSecret: BootstrapCredential,
   controlFd: Schema.optionalKey(PositiveInt),
   stateDir: TrimmedNonEmptyString,
   // Dev is single-origin: browsers must pair through this URL.

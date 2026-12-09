@@ -3,10 +3,10 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
-export class ElectronProtocolFetchError extends Schema.TaggedError<ElectronProtocolFetchError>()(
-  "ElectronProtocolFetchError",
-  { cause: Schema.Defect() },
-) {}
+export class ElectronProtocolFetchError extends Schema.TaggedError<
+  ElectronProtocolFetchError,
+  { readonly brand: unique symbol }
+>()("ElectronProtocolFetchError", { cause: Schema.Defect() }) {}
 
 const netFetch = (url: string, init: RequestInit) =>
   Effect.tryPromise({

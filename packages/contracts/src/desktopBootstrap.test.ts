@@ -32,6 +32,17 @@ describe("DesktopBackendBootstrap", () => {
       true,
     );
   });
+
+  it.each(["desktopBootstrapToken", "desktopBootstrapSecret", "desktopReadinessSecret"] as const)(
+    "rejects an empty or blank %s",
+    (field) => {
+      for (const value of ["", "   "]) {
+        expect(
+          Exit.isFailure(decodeBootstrap(JSON.stringify({ ...bootstrap, [field]: value }))),
+        ).toBe(true);
+      }
+    },
+  );
 });
 
 describe("DesktopServerRuntimeState", () => {

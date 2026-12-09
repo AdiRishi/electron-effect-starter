@@ -8,8 +8,8 @@ import { type ReactNode, useEffect } from "react";
 import { signOut } from "../auth/http.ts";
 import type { ClientEnvironment } from "../connection/runtime.ts";
 import { errorMessage } from "../errorMessage.ts";
+import { NEW_NOTE_INPUT } from "../notes/newNote.ts";
 import { ConnectionStatusBadge } from "./ConnectionStatusBadge.tsx";
-import { NEW_NOTE_INPUT } from "./NotesWorkspace.tsx";
 import { UpdateBanner } from "./UpdateBanner.tsx";
 
 const NAV_LINK_CLASS = "border-transparent no-underline data-[status=active]:bg-muted";

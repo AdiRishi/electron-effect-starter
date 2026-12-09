@@ -19,7 +19,6 @@ export type StartupPresentation = typeof StartupPresentation.Type;
 export interface ServerDerivedPaths {
   readonly stateDir: string;
   readonly dbPath: string;
-  readonly ownerLockPath: string;
   readonly logsDir: string;
   readonly serverLogPath: string;
   readonly environmentIdPath: string;
@@ -32,7 +31,6 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly mode: RuntimeMode;
   readonly port: number;
   readonly host: string | undefined;
-  readonly baseDir: string;
   readonly staticDir: string | undefined;
   readonly devUrl: URL | undefined;
   readonly devAllowedOrigins: ReadonlyArray<string>;
@@ -59,7 +57,6 @@ export const deriveServerPaths = Effect.fn("ServerConfig.deriveServerPaths")(fun
   return {
     stateDir,
     dbPath: join(stateDir, "state.sqlite"),
-    ownerLockPath: join(stateDir, "server-owner.sqlite"),
     logsDir,
     serverLogPath: join(logsDir, "server.log.ndjson"),
     environmentIdPath: join(stateDir, "environment-id"),
@@ -109,7 +106,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
   overrides: Partial<ServerConfigShape> = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const baseDir = overrides.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "starter-" }));
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "starter-" });
   const { join } = yield* Path.Path;
   const paths = yield* deriveServerPaths(join(baseDir, "userdata"));
   yield* ensureServerDirectories(paths);
@@ -118,7 +115,6 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     mode: "web",
     port: 0,
     host: "127.0.0.1",
-    baseDir,
     ...paths,
     staticDir: undefined,
     devUrl: undefined,

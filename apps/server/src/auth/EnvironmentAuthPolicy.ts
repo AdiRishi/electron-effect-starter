@@ -12,7 +12,7 @@ export class EnvironmentAuthPolicy extends Context.Service<
   { readonly descriptor: ServerAuthDescriptor }
 >()("@starter/server/auth/EnvironmentAuthPolicy") {}
 
-export function resolveServerAuthPolicy(
+function resolveServerAuthPolicy(
   config: Pick<ServerConfig.ServerConfigShape, "mode" | "host">,
 ): ServerAuthPolicy {
   if (isRemoteReachableHost(config.host)) return "remote-reachable";

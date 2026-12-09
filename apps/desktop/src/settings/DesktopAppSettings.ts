@@ -1,8 +1,6 @@
 import {
   DesktopThemePreference,
-  DesktopUpdateChannel,
   type DesktopThemePreference as DesktopThemePreferenceValue,
-  type DesktopUpdateChannel as DesktopUpdateChannelValue,
 } from "@starter/contracts";
 import { writeFileStringAtomically } from "@starter/shared/atomicWrite";
 import { fromLenientJson } from "@starter/shared/schemaJson";
@@ -40,8 +38,6 @@ export interface DesktopSettings {
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
   readonly themePreference: DesktopThemePreferenceValue;
-  readonly updateChannel: DesktopUpdateChannelValue;
-  readonly updateChannelConfiguredByUser: boolean;
 }
 
 export interface DesktopSettingsChange {
@@ -53,17 +49,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   mainWindowBounds: null,
   mainWindowMaximized: false,
   themePreference: "system",
-  updateChannel: "latest",
-  updateChannelConfiguredByUser: false,
 };
-
-/** A prerelease build follows the prerelease channel until the user picks one. */
-export const defaultUpdateChannelFor = (appVersion: string): DesktopUpdateChannelValue =>
-  appVersion.includes("-") ? "prerelease" : "latest";
-
-export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettings {
-  return { ...DEFAULT_DESKTOP_SETTINGS, updateChannel: defaultUpdateChannelFor(appVersion) };
-}
 
 // A value this build cannot read drops only its own key, so the rest of the file
 // still loads and is written back instead of every setting resetting to defaults.
@@ -74,8 +60,6 @@ const DesktopSettingsDocument = Schema.Struct({
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsSchema)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
   themePreference: optionalReadableKey(DesktopThemePreference),
-  updateChannel: optionalReadableKey(DesktopUpdateChannel),
-  updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
 });
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
 
@@ -89,29 +73,17 @@ export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds |
   return Option.getOrNull(decodeDesktopWindowBounds(value));
 }
 
-function normalizeDesktopSettingsDocument(
-  parsed: DesktopSettingsDocument,
-  appVersion: string,
-): DesktopSettings {
-  const defaults = resolveDefaultDesktopSettings(appVersion);
+function normalizeDesktopSettingsDocument(parsed: DesktopSettingsDocument): DesktopSettings {
   const mainWindowBounds = parsed.mainWindowBounds ?? null;
-  const updateChannelConfiguredByUser = parsed.updateChannelConfiguredByUser === true;
   return {
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
-    themePreference: parsed.themePreference ?? defaults.themePreference,
-    updateChannel: updateChannelConfiguredByUser
-      ? (parsed.updateChannel ?? defaults.updateChannel)
-      : defaults.updateChannel,
-    updateChannelConfiguredByUser,
+    themePreference: parsed.themePreference ?? DEFAULT_DESKTOP_SETTINGS.themePreference,
   };
 }
 
 // Only values that differ from the defaults are written, so a default change reaches old files.
-function toDesktopSettingsDocument(
-  settings: DesktopSettings,
-  defaults: DesktopSettings,
-): DesktopSettingsDocument {
+function toDesktopSettingsDocument(settings: DesktopSettings): DesktopSettingsDocument {
   return {
     ...(settings.mainWindowBounds === null
       ? {}
@@ -119,22 +91,19 @@ function toDesktopSettingsDocument(
           mainWindowBounds: settings.mainWindowBounds,
           mainWindowMaximized: settings.mainWindowMaximized,
         }),
-    ...(settings.themePreference === defaults.themePreference
+    ...(settings.themePreference === DEFAULT_DESKTOP_SETTINGS.themePreference
       ? {}
       : { themePreference: settings.themePreference }),
-    ...(settings.updateChannelConfiguredByUser
-      ? { updateChannel: settings.updateChannel, updateChannelConfiguredByUser: true }
-      : {}),
   };
 }
 
-export class DesktopSettingsWriteError extends Schema.TaggedError<DesktopSettingsWriteError>()(
-  "DesktopSettingsWriteError",
-  {
-    path: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class DesktopSettingsWriteError extends Schema.TaggedError<
+  DesktopSettingsWriteError,
+  { readonly brand: unique symbol }
+>()("DesktopSettingsWriteError", {
+  path: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Desktop settings write failed at ${this.path}.`;
   }
@@ -151,9 +120,6 @@ export class DesktopAppSettings extends Context.Service<
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setThemePreference: (
       preference: DesktopThemePreferenceValue,
-    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
-    readonly setUpdateChannel: (
-      channel: DesktopUpdateChannelValue,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
   }
 >()("@starter/desktop/settings/DesktopAppSettings") {}
@@ -177,20 +143,10 @@ function setThemePreference(
   return settings.themePreference === themePreference ? settings : { ...settings, themePreference };
 }
 
-function setUpdateChannel(
-  settings: DesktopSettings,
-  updateChannel: DesktopUpdateChannelValue,
-): DesktopSettings {
-  return settings.updateChannel === updateChannel && settings.updateChannelConfiguredByUser
-    ? settings
-    : { ...settings, updateChannel, updateChannelConfiguredByUser: true };
-}
-
 // Fails only when the file may exist but could not be read; a missing file means defaults.
 const readSettings = (
   fileSystem: FileSystem.FileSystem,
   settingsPath: string,
-  appVersion: string,
 ): Effect.Effect<DesktopSettings, PlatformError.PlatformError> =>
   fileSystem.readFileString(settingsPath).pipe(
     Effect.asSome,
@@ -200,11 +156,11 @@ const readSettings = (
     ),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.succeed(resolveDefaultDesktopSettings(appVersion)),
+        onNone: () => Effect.succeed(DEFAULT_DESKTOP_SETTINGS),
         onSome: (raw) =>
           decodeDesktopSettingsJson(raw).pipe(
-            Effect.map((parsed) => normalizeDesktopSettingsDocument(parsed, appVersion)),
-            Effect.orElseSucceed(() => resolveDefaultDesktopSettings(appVersion)),
+            Effect.map(normalizeDesktopSettingsDocument),
+            Effect.orElseSucceed(() => DEFAULT_DESKTOP_SETTINGS),
           ),
       }),
     ),
@@ -214,13 +170,12 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const defaults = resolveDefaultDesktopSettings(environment.appVersion);
-  const settingsRef = yield* SynchronizedRef.make(defaults);
+  const settingsRef = yield* SynchronizedRef.make(DEFAULT_DESKTOP_SETTINGS);
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
   const write = (settings: DesktopSettings) =>
-    encodeDesktopSettingsJson(toDesktopSettingsDocument(settings, defaults)).pipe(
+    encodeDesktopSettingsJson(toDesktopSettingsDocument(settings)).pipe(
       Effect.flatMap((encoded) =>
         writeFileStringAtomically({
           filePath: environment.desktopSettingsPath,
@@ -256,7 +211,7 @@ const make = Effect.gen(function* () {
 
   return DesktopAppSettings.of({
     get: SynchronizedRef.get(settingsRef),
-    load: readSettings(fileSystem, environment.desktopSettingsPath, environment.appVersion).pipe(
+    load: readSettings(fileSystem, environment.desktopSettingsPath).pipe(
       Effect.catch((cause) =>
         Effect.logWarning(
           "Could not read desktop settings; using defaults without saving changes.",
@@ -264,7 +219,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.annotateLogs({ settingsPath: environment.desktopSettingsPath }),
           Effect.andThen(Ref.set(persistenceEnabled, false)),
-          Effect.as(defaults),
+          Effect.as(DEFAULT_DESKTOP_SETTINGS),
         ),
       ),
       Effect.flatMap((settings) => SynchronizedRef.setAndGet(settingsRef, settings)),
@@ -277,9 +232,6 @@ const make = Effect.gen(function* () {
     ),
     setThemePreference: Effect.fn("DesktopAppSettings.setThemePreference")(function (preference) {
       return persist((settings) => setThemePreference(settings, preference));
-    }),
-    setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
-      return persist((settings) => setUpdateChannel(settings, channel));
     }),
   });
 });
@@ -310,9 +262,6 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
             return update((settings) => setThemePreference(settings, preference));
           },
         ),
-        setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
-          return update((settings) => setUpdateChannel(settings, channel));
-        }),
       });
     }),
   );

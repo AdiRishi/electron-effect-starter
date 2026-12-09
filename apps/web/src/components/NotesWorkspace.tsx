@@ -15,9 +15,8 @@ import { PinIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { errorMessage } from "../errorMessage.ts";
+import { NEW_NOTE_INPUT } from "../notes/newNote.ts";
 import { ConfirmActionDialog } from "./ConfirmActionDialog.tsx";
-
-export const NEW_NOTE_INPUT: CreateNoteInput = { title: "Untitled" };
 
 const updatedAtFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",

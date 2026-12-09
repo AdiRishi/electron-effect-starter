@@ -14,16 +14,12 @@ export const DesktopUpdateStatus = Schema.Literals([
 ]);
 export type DesktopUpdateStatus = typeof DesktopUpdateStatus.Type;
 
-export const DesktopUpdateChannel = Schema.Literals(["latest", "prerelease"]);
-export type DesktopUpdateChannel = typeof DesktopUpdateChannel.Type;
-
 export const DesktopThemePreference = Schema.Literals(["system", "light", "dark"]);
 export type DesktopThemePreference = typeof DesktopThemePreference.Type;
 
 export const DesktopUpdateState = Schema.Struct({
   enabled: Schema.Boolean,
   status: DesktopUpdateStatus,
-  channel: DesktopUpdateChannel,
   currentVersion: TrimmedNonEmptyString,
   availableVersion: Schema.NullOr(Schema.String),
   downloadedVersion: Schema.NullOr(Schema.String),

@@ -164,7 +164,6 @@ describe("DesktopBackendManager", () => {
       const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const announce = yield* Deferred.make<void>();
       const readyUrls: Array<string> = [];
-      let shutdowns = 0;
       const instance = yield* makeTestInstance({
         spawn: () =>
           spawnRunning({
@@ -175,22 +174,50 @@ describe("DesktopBackendManager", () => {
           }),
         spec: {
           onReady: (url) => Effect.sync(() => void readyUrls.push(url.href)),
-          onShutdown: () => Effect.sync(() => void (shutdowns += 1)),
         },
       });
 
       yield* instance.start;
-      const early = yield* instance.waitForReady(Duration.seconds(15)).pipe(Effect.forkChild);
+      const early = yield* instance
+        .waitForReady(Duration.seconds(15))
+        .pipe(Effect.flip, Effect.forkChild);
       yield* TestClock.adjust(Duration.seconds(15));
-      assert.isFalse(yield* Fiber.join(early));
+      assert.strictEqual((yield* Fiber.join(early)).reason, "timed-out");
 
       yield* Deferred.succeed(announce, undefined);
-      assert.isTrue(yield* instance.waitForReady(Duration.seconds(15)));
+      const config = yield* instance.waitForReady(Duration.seconds(15));
+      assert.strictEqual(config.httpBaseUrl.href, "http://127.0.0.1:3773/");
       assert.deepStrictEqual(readyUrls, ["http://127.0.0.1:3773/"]);
 
       yield* instance.stop();
-      assert.isFalse(yield* instance.waitForReady(Duration.seconds(15)));
-      assert.strictEqual(shutdowns, 1);
+      const stopped = yield* instance.waitForReady(Duration.seconds(15)).pipe(Effect.flip);
+      assert.strictEqual(stopped.reason, "stopped");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("with a control channel, ignores a listener that answers the readiness probe", () =>
+    Effect.gen(function* () {
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const announce = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        spawn: () =>
+          spawnRunning({
+            exit,
+            controlChannel: Stream.fromEffect(Deferred.await(announce)).pipe(
+              Stream.flatMap(() => Stream.encodeText(Stream.make(readyLine))),
+            ),
+          }),
+        httpClient: layerHttpClient(() => Effect.succeed("proof-for-abc")),
+      });
+
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.isFalse((yield* instance.snapshot).ready);
+
+      yield* Deferred.succeed(announce, undefined);
+      yield* instance.waitForReady(Duration.seconds(1));
+      assert.isTrue((yield* instance.snapshot).ready);
+      yield* instance.stop();
     }).pipe(Effect.scoped),
   );
 
@@ -262,11 +289,11 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("restarts a crashing backend with growing delays until it is stopped", () =>
+  it.effect("gives up on a backend that keeps crashing until asked to retry", () =>
     Effect.gen(function* () {
       const spawns = yield* Ref.make(0);
-      const crashes = yield* Ref.make(0);
       const firstCrash = yield* Deferred.make<void>();
+      const failure = yield* Deferred.make<DesktopBackendManager.BackendStartupFailure>();
       const instance = yield* makeTestInstance({
         spawn: () =>
           Effect.gen(function* () {
@@ -276,13 +303,17 @@ describe("DesktopBackendManager", () => {
             return makeProcess({ exit });
           }),
         // The manager records a crash's output before it schedules the restart.
-        persistFailure: Ref.update(crashes, (count) => count + 1).pipe(
-          Effect.andThen(Deferred.succeed(firstCrash, undefined)),
-          Effect.asVoid,
-        ),
+        persistFailure: Deferred.succeed(firstCrash, undefined).pipe(Effect.asVoid),
+        spec: {
+          onStartupFailure: (startupFailure) =>
+            Deferred.succeed(failure, startupFailure).pipe(Effect.asVoid),
+        },
       });
 
       yield* instance.start;
+      const waiting = yield* instance
+        .waitForReady(Duration.minutes(5))
+        .pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(firstCrash);
       yield* Effect.yieldNow;
       assert.isTrue((yield* instance.snapshot).restartScheduled);
@@ -290,16 +321,28 @@ describe("DesktopBackendManager", () => {
 
       yield* TestClock.adjust(Duration.millis(500));
       assert.strictEqual(yield* Ref.get(spawns), 2);
-
       yield* TestClock.adjust(Duration.millis(999));
       assert.strictEqual(yield* Ref.get(spawns), 2);
       yield* TestClock.adjust(Duration.millis(1));
       assert.strictEqual(yield* Ref.get(spawns), 3);
+      yield* TestClock.adjust(Duration.seconds(2));
+      assert.strictEqual(yield* Ref.get(spawns), 4);
 
-      yield* instance.stop();
+      const reported = yield* Deferred.await(failure);
+      const notReady = yield* Fiber.join(waiting);
+      assert.strictEqual(notReady.reason, "startup-failed");
+      assert.strictEqual(notReady.detail, reported.reason);
+      const snapshot = yield* instance.snapshot;
+      assert.isFalse(snapshot.desiredRunning);
+      assert.isFalse(snapshot.restartScheduled);
+
       yield* TestClock.adjust(Duration.minutes(1));
-      assert.strictEqual(yield* Ref.get(spawns), 3);
-      assert.strictEqual(yield* Ref.get(crashes), 3);
+      assert.strictEqual(yield* Ref.get(spawns), 4);
+
+      yield* instance.retryFailedStartup;
+      yield* Effect.yieldNow;
+      assert.strictEqual(yield* Ref.get(spawns), 5);
+      yield* instance.stop();
     }).pipe(Effect.scoped),
   );
 });

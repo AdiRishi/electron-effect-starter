@@ -1,9 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  DESKTOP_UPDATE_INSTALL_RECORD_FILE,
-  DESKTOP_UPDATE_RESTART_MARKER_FILE,
-} from "@starter/contracts";
+import { DESKTOP_UPDATE_INSTALL_RECORD_FILE } from "@starter/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -23,7 +20,6 @@ import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 
 type UpdaterListeners = {
@@ -35,6 +31,9 @@ type UpdaterListeners = {
 interface HarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string;
+  /** Release builds carry the feed in app-update.yml; unsigned macOS builds ship without it. */
+  readonly appUpdateYml?: boolean;
+  readonly env?: Readonly<Record<string, string>>;
   readonly installRecord?: string;
   readonly checkForUpdates?: Effect.Effect<
     void,
@@ -74,7 +73,10 @@ const withHarness = <A, E>(
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped();
     const resourcesPath = path.join(root, "resources");
-    const config = DesktopConfig.layerTest({ STARTER_HOME: path.join(root, "home") });
+    const config = DesktopConfig.layerTest({
+      ...options.env,
+      STARTER_HOME: path.join(root, "home"),
+    });
     const environment = DesktopEnvironment.layer({
       dirname: path.join(root, "app", "dist-electron"),
       homeDirectory: root,
@@ -90,7 +92,9 @@ const withHarness = <A, E>(
     );
 
     yield* fs.makeDirectory(resourcesPath, { recursive: true });
-    yield* fs.writeFileString(path.join(resourcesPath, "app-update.yml"), "provider: generic\n");
+    if (options.appUpdateYml ?? true) {
+      yield* fs.writeFileString(path.join(resourcesPath, "app-update.yml"), "provider: github\n");
+    }
     if (options.packageType !== undefined) {
       yield* fs.writeFileString(path.join(resourcesPath, "package-type"), options.packageType);
     }
@@ -111,7 +115,6 @@ const withHarness = <A, E>(
       setFeedURL: () => Effect.void,
       setAutoDownload: () => Effect.void,
       setAutoInstallOnAppQuit: () => Effect.void,
-      setChannel: () => Effect.void,
       setAllowPrerelease: () => Effect.void,
       setAllowDowngrade: () => Effect.void,
       checkForUpdates: Effect.sync(() => {
@@ -155,9 +158,6 @@ const withHarness = <A, E>(
           powerMonitor,
           electronWindow,
           DesktopState.layer,
-          DesktopAppSettings.layerTest(
-            DesktopAppSettings.resolveDefaultDesktopSettings(APP_VERSION),
-          ),
           environment,
         ),
       ),
@@ -235,7 +235,6 @@ describe("DesktopUpdates", () => {
             ? Effect.void
             : Effect.fail(
                 new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-                  channel: null,
                   cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
                 }),
               ),
@@ -264,12 +263,11 @@ describe("DesktopUpdates", () => {
     );
   });
 
-  it.effect("never offers a prerelease build on the latest channel", () =>
+  it.effect("never offers a prerelease build from the feed", () =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        assert.strictEqual((yield* updates.getState).channel, "latest");
 
         harness.emit("update-available", { version: "1.3.0-beta.1" });
         yield* flushCallbacks;
@@ -281,7 +279,30 @@ describe("DesktopUpdates", () => {
     ),
   );
 
-  it.effect("stops the backend and writes the restart marker before the installer runs", () =>
+  it.effect("leaves an unsigned macOS build without automatic updates", () =>
+    withHarness(
+      { platform: "darwin", appUpdateYml: false, env: { STARTER_DESKTOP_MOCK_UPDATES: "1" } },
+      (harness) =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const state = yield* updates.getState;
+          assert.isFalse(state.enabled);
+          assert.strictEqual(state.status, "disabled");
+          assert.strictEqual(
+            state.message,
+            "Automatic updates on macOS require a signed release build.",
+          );
+
+          yield* TestClock.adjust("1 hour");
+          assert.strictEqual((yield* updates.check("menu")).status, "disabled");
+          assert.strictEqual(harness.checkCount(), 0);
+        }),
+    ),
+  );
+
+  it.effect("stops the backend and records the install before the installer runs", () =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -297,10 +318,13 @@ describe("DesktopUpdates", () => {
 
         assert.deepStrictEqual(harness.steps, ["backend.stop", "quitAndInstall"]);
         assert.isTrue(yield* Ref.get(desktopState.quitting));
-        const marker = yield* fs.readFileString(
-          path.join(harness.stateDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE),
+        const record = yield* fs.readFileString(
+          path.join(harness.stateDir, "runtime", DESKTOP_UPDATE_INSTALL_RECORD_FILE),
         );
-        assert.strictEqual(JSON.parse(marker).targetVersion, "1.2.4");
+        assert.deepStrictEqual(JSON.parse(record), {
+          fromVersion: APP_VERSION,
+          targetVersion: "1.2.4",
+        });
       }),
     ),
   );
@@ -310,7 +334,6 @@ describe("DesktopUpdates", () => {
       {
         quitAndInstall: Effect.fail(
           new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-            channel: null,
             isSilent: true,
             isForceRunAfter: true,
             cause: new Error("installer missing"),
@@ -341,7 +364,7 @@ describe("DesktopUpdates", () => {
           assert.isTrue(state.canRetry);
           assert.isFalse(
             yield* fs.exists(
-              path.join(harness.stateDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE),
+              path.join(harness.stateDir, "runtime", DESKTOP_UPDATE_INSTALL_RECORD_FILE),
             ),
           );
         }),
