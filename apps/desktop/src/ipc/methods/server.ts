@@ -1,4 +1,5 @@
 import { DesktopLocalAuthBootstrapResult } from "@starter/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -13,10 +14,9 @@ export const getLocalServerUrl = DesktopIpc.makeIpcMethod({
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.server.getLocalServerUrl")(function* () {
     const backend = yield* DesktopBackendManager.DesktopBackendManager;
-    // The renderer asks on every load, so reloading its startup error page waits for the next restart.
-    yield* backend.retryFailedStartup;
-    // The renderer asks during its first render, which can precede readiness.
-    const config = yield* backend.waitForReady(DesktopBackendManager.BACKEND_READINESS_TIMEOUT);
+    // The renderer asks during its first render, which can precede readiness. The startup
+    // recovery window reports a backend that keeps failing, so this waits through restarts.
+    const config = yield* backend.waitForReady(Duration.infinity);
     return config.httpBaseUrl.href;
   }),
 });

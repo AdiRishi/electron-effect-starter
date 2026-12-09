@@ -31,6 +31,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -111,13 +112,10 @@ export class DesktopBackendNotReadyError extends Schema.TaggedError<
   DesktopBackendNotReadyError,
   { readonly brand: unique symbol }
 >()("DesktopBackendNotReadyError", {
-  reason: Schema.Literals(["stopped", "startup-failed", "timed-out"]),
-  detail: Schema.optional(Schema.String),
+  reason: Schema.Literals(["stopped", "timed-out"]),
 }) {
   override get message(): string {
     switch (this.reason) {
-      case "startup-failed":
-        return `The local server could not start (${this.detail ?? "unknown reason"}).`;
       case "timed-out":
         return "The local server did not become ready in time.";
       case "stopped":
@@ -208,14 +206,18 @@ export interface DesktopBackendSnapshot {
   readonly restartScheduled: boolean;
 }
 
+export interface BackendStartupFailure {
+  readonly reason: string;
+  /** Tail of the last run's stdout and stderr. */
+  readonly output: string;
+}
+
 export interface DesktopBackendInstance {
   readonly start: Effect.Effect<void>;
-  /** Forgets a reported startup failure so the next wait follows the next restart. */
-  readonly retryFailedStartup: Effect.Effect<void>;
   /** Timeout controls the warning; stop still waits for process teardown and exit. */
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
-  /** Resolves with the ready run's config, or fails on stop, a reported startup failure, or timeout. */
+  /** Resolves with the ready run's config, or fails on stop or timeout. */
   readonly waitForReady: (
     timeout: Duration.Duration,
   ) => Effect.Effect<DesktopBackendStartConfig, DesktopBackendNotReadyError>;
@@ -227,8 +229,8 @@ export interface BackendInstanceSpec {
   /** Receives the ready run's URL and pid; reading current config could race a later restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onStateDirOwned?: () => Effect.Effect<void>;
-  /** Fires on each failed start from the third in a row; the manager keeps restarting. */
-  readonly onStartupFailure?: () => Effect.Effect<void>;
+  /** Fires on each repeated crash or readiness timeout until the backend becomes ready. */
+  readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
 }
 
 interface ActiveBackendRun {
@@ -248,7 +250,6 @@ interface BackendManagerState {
   /** Failed starts since the last ready run. */
   readonly restartAttempt: number;
   readonly restartFiber: Option.Option<Fiber.Fiber<void, never>>;
-  readonly startupFailure: Option.Option<string>;
   readonly nextRunId: number;
 }
 
@@ -259,7 +260,6 @@ const initialState: BackendManagerState = {
   active: Option.none(),
   restartAttempt: 0,
   restartFiber: Option.none(),
-  startupFailure: Option.none(),
   nextRunId: 1,
 };
 
@@ -520,6 +520,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
+  const reportStartupFailure = (reason: string) =>
+    Ref.get(outputTail).pipe(
+      Effect.flatMap((output) => spec.onStartupFailure?.({ reason, output }) ?? Effect.void),
+    );
 
   const updateActiveRun = (runId: number, f: (run: ActiveBackendRun) => ActiveBackendRun) =>
     SubscriptionRef.update(state, withActiveRun(runId, f));
@@ -673,10 +677,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               if (activeRun?.id !== runId) {
                 return [false, latest] as const;
               }
-              return [
-                true,
-                { ...latest, restartAttempt: 0, ready: true, startupFailure: Option.none() },
-              ] as const;
+              return [true, { ...latest, restartAttempt: 0, ready: true }] as const;
             });
             if (!isCurrentRun) {
               return;
@@ -698,17 +699,16 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               error: error.message,
             });
             yield* backendOutputLog.persistFailureSnapshot({ details: error.message });
-            yield* SubscriptionRef.update(state, (latest) => ({
-              ...latest,
-              startupFailure: Option.some("The server started but did not become ready in time."),
-            }));
-            yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
+            yield* reportStartupFailure("The server started but did not become ready in time.");
           }),
           onOutput: (streamName, chunk) =>
             Ref.modify(outputTail, (tail) => {
               const output = tail + outputDecoders[streamName].decode(chunk, { stream: true });
-              // A cut through a surrogate pair would leave a lone surrogate in the tail.
-              return [output, output.slice(-STARTUP_FAILURE_OUTPUT_CHARS).toWellFormed()];
+              return [
+                output,
+                // A cut through a surrogate pair would make encodeURIComponent throw when rendering.
+                output.slice(-STARTUP_FAILURE_OUTPUT_CHARS).toWellFormed(),
+              ];
             }).pipe(
               Effect.flatMap((output) =>
                 Effect.gen(function* () {
@@ -752,14 +752,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       const attempt = latest.restartAttempt + 1;
       return [
         Option.some({ delay: calculateRestartDelay(latest.restartAttempt), attempt }),
-        {
-          ...latest,
-          restartAttempt: attempt,
-          startupFailure:
-            attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS
-              ? Option.some(reason)
-              : latest.startupFailure,
-        },
+        { ...latest, restartAttempt: attempt },
       ] as const;
     });
 
@@ -772,7 +765,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         });
         // Report a backend that keeps failing to start; retries still pick up a fix.
         if (attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
-          yield* (spec.onStartupFailure?.() ?? Effect.void).pipe(Effect.ignore);
+          yield* reportStartupFailure(`The server could not start (${reason}).`);
         }
         const restartFiber = yield* Effect.forkIn(
           Effect.sleep(delay).pipe(
@@ -816,7 +809,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             ready: false,
             active,
             restartFiber: Option.none<Fiber.Fiber<void, never>>(),
-            startupFailure: Option.none<string>(),
           },
         ] as const;
       }),
@@ -870,20 +862,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  // Restarts continue on their own; the attempt count stays, so another failed start reports at once.
-  const retryFailedStartup = SubscriptionRef.update(state, (latest) => ({
-    ...latest,
-    startupFailure: Option.none<string>(),
-  })).pipe(Effect.withSpan("desktop.backend.retryFailedStartup"));
-
   const waitForReady = Effect.fn("DesktopBackendManager.waitForReady")(function* (
     timeout: Duration.Duration,
   ) {
     const settled = yield* SubscriptionRef.changes(state).pipe(
-      Stream.filter(
-        (current) =>
-          current.ready || !current.desiredRunning || Option.isSome(current.startupFailure),
-      ),
+      Stream.filter((current) => current.ready || !current.desiredRunning),
       Stream.runHead,
       Effect.timeoutOption(timeout),
       Effect.map(Option.flatten),
@@ -895,17 +878,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     if (current.ready && Option.isSome(current.config)) {
       return current.config.value;
     }
-    return yield* Option.match(current.startupFailure, {
-      onNone: () => new DesktopBackendNotReadyError({ reason: "stopped" }),
-      onSome: (detail) => new DesktopBackendNotReadyError({ reason: "startup-failed", detail }),
-    });
+    return yield* new DesktopBackendNotReadyError({ reason: "stopped" });
   });
 
   yield* Effect.addFinalizer(() => stop());
 
   return {
     start,
-    retryFailedStartup,
     stop,
     snapshot,
     waitForReady,
@@ -953,6 +932,7 @@ const make = Effect.gen(function* () {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const electronApp = yield* ElectronApp.ElectronApp;
+  const { primaryBackendStartup } = yield* DesktopState.DesktopState;
   const recovery = yield* makeRecovery;
   const homeOwnerContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
@@ -971,22 +951,16 @@ const make = Effect.gen(function* () {
     // Absorb window errors so readiness can reset restartAttempt.
     onReady: (httpBaseUrl) =>
       desktopWindow.handleBackendReady(httpBaseUrl).pipe(
+        // Only once the main window exists, so the recovery window never closes into nothing.
+        Effect.andThen(SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" })),
         Effect.catch((error) =>
           logBackendWarning("failed to open main window after backend readiness", {
             error: error.message,
           }),
         ),
       ),
-    // The renderer reports the failure and offers a retry, so a window must exist to show it.
-    onStartupFailure: () =>
-      desktopWindow.ensureMain.pipe(
-        Effect.asVoid,
-        Effect.catch((error) =>
-          logBackendWarning("failed to open main window after backend startup failure", {
-            error: error.message,
-          }),
-        ),
-      ),
+    onStartupFailure: (failure) =>
+      SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
     onStateDirOwned: () =>
       DesktopHomeOwner.readLiveHomeOwner().pipe(
         Effect.flatMap((owner) =>

@@ -2,18 +2,29 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts";
+
+/** Startup health of the local backend, read by the startup recovery window. */
+export type PrimaryBackendStartup =
+  | { readonly _tag: "Starting" }
+  | { readonly _tag: "Ready" }
+  | ({ readonly _tag: "Failing" } & BackendStartupFailure);
 
 export class DesktopState extends Context.Service<
   DesktopState,
   {
     readonly quitting: Ref.Ref<boolean>;
     readonly backendStarted: Ref.Ref<boolean>;
+    readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
   }
 >()("@starter/desktop/app/DesktopState") {}
 
 const make = Effect.all({
   quitting: Ref.make(false),
   backendStarted: Ref.make(false),
+  primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
 });
 
 export const layer = Layer.effect(DesktopState, make);

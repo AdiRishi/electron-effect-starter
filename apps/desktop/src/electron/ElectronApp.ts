@@ -18,6 +18,10 @@ export interface ElectronAppEvents {
   readonly "before-quit": (event: Electron.Event) => void;
   readonly activate: () => void;
   readonly "window-all-closed": () => void;
+  readonly "browser-window-created": (
+    event: Electron.Event,
+    window: Electron.BrowserWindow,
+  ) => void;
   readonly "second-instance": (
     event: Electron.Event,
     argv: ReadonlyArray<string>,
