@@ -15,6 +15,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Tracer from "effect/Tracer";
 import { OtlpSerialization } from "effect/observability";
 
+import { redactCauseCredentials, redactCredentials } from "./credentialRedaction.ts";
 import { makeAsyncRotatingFileSink } from "./logging.ts";
 import { keepRoutineSample, ROUTINE_ATTRIBUTE, SLOW_ROUTINE_SPAN_NANOS } from "./routineSpan.ts";
 
@@ -349,12 +350,6 @@ function spanToTraceRecord(span: SerializableSpan): TraceRecord {
   };
 }
 
-// WebSocket tickets ride in URL queries and stay valid after the request.
-const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket)=[^&#"\\\s]*/g;
-
-const redactUrlCredentials = (text: string) =>
-  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
-
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
     filePath: options.filePath,
@@ -462,7 +457,7 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     filePath: options.filePath,
     push(record) {
       try {
-        const text = `${redactUrlCredentials(JSON.stringify(record))}\n`;
+        const text = `${redactCredentials(JSON.stringify(record))}\n`;
         const bytes = Buffer.byteLength(text);
         if (bytes > options.maxBytes) return;
         if (bufferBytes + bytes > maxBufferBytes) {
@@ -495,16 +490,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     },
   } satisfies TraceSink;
 });
-
-// Effect's HTTP errors, including failed upgrades, put the request URL in their message.
-function redactCauseCredentials(cause: Cause.Cause<unknown>): Cause.Cause<unknown> {
-  if (cause.reasons.length === 0 || Cause.hasInterruptsOnly(cause)) {
-    return cause;
-  }
-  const pretty = Cause.pretty(cause);
-  const redacted = redactUrlCredentials(pretty);
-  return redacted === pretty ? cause : Cause.die(new Error(redacted));
-}
 
 function redactExitCredentials(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unknown, unknown> {
   if (ExitRuntime.isSuccess(exit)) {
@@ -590,20 +575,22 @@ class LocalFileSpan implements Tracer.Span {
   attribute(key: string, value: unknown): void {
     const recorded =
       (key === "url.full" || key === "url.query") && typeof value === "string"
-        ? redactUrlCredentials(value)
+        ? redactCredentials(value)
         : value;
     this.attributes.set(key, recorded);
     this.delegate.attribute(key, recorded);
   }
 
   event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
+    // A log line inside a span arrives here with its message as the event name.
+    const redactedName = redactCredentials(name);
     const cause = attributes?.["effect.cause"];
     const nextAttributes =
       typeof cause === "string"
-        ? { ...attributes, "effect.cause": redactUrlCredentials(cause) }
+        ? { ...attributes, "effect.cause": redactCredentials(cause) }
         : (attributes ?? {});
-    this.events.push([name, startTime, nextAttributes]);
-    this.delegate.event(name, startTime, nextAttributes);
+    this.events.push([redactedName, startTime, nextAttributes]);
+    this.delegate.event(redactedName, startTime, nextAttributes);
   }
 
   addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {

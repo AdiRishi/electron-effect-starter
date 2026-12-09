@@ -1,11 +1,5 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DESKTOP_READINESS_CHALLENGE_PARAM,
-  DESKTOP_READINESS_PROOF_PATH,
-  isValidDesktopReadinessProof,
-} from "@starter/shared/desktopReadinessProof";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +14,6 @@ import * as ServerHttp from "./http.ts";
 
 const HASHED_ASSET = "assets/app-Ab12Cd34.js";
 const UNLISTED_ASSET = "assets/custom-Ef56Gh78.js";
-const READINESS_SECRET = "launch-secret";
 
 const writeStaticDir = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -39,13 +32,13 @@ const writeStaticDir = Effect.gen(function* () {
 }).pipe(Effect.provide(NodeServices.layer));
 
 const layerServer = (overrides: Partial<ServerConfig.ServerConfigShape>) =>
-  HttpRouter.serve(
-    Layer.mergeAll(ServerHttp.layerDesktopReadinessProofRoute, ServerHttp.layerStaticAndDevRoute),
-    { disableLogger: true, disableListenLog: true },
-  ).pipe(
+  HttpRouter.serve(ServerHttp.layerStaticAndDevRoute, {
+    disableLogger: true,
+    disableListenLog: true,
+  }).pipe(
     Layer.provideMerge(NodeHttpServer.layerTest),
     Layer.provide(ServerConfig.layerTest(overrides)),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(NodeServices.layer),
   );
 
 const withStaticServer = <A, E>(test: Effect.Effect<A, E, HttpClient.HttpClient>) =>
@@ -94,34 +87,6 @@ it.live("answers a repeated asset request with 304 when its ETag matches", () =>
       assert.strictEqual(second.status, 304);
     }),
   ),
-);
-
-it.live("proves the launch's readiness secret to the desktop app", () =>
-  Effect.gen(function* () {
-    const challenge = "c7e1";
-    const response = yield* HttpClient.get(
-      `${DESKTOP_READINESS_PROOF_PATH}?${DESKTOP_READINESS_CHALLENGE_PARAM}=${challenge}`,
-    );
-
-    assert.strictEqual(response.status, 200);
-    assert.isTrue(
-      yield* isValidDesktopReadinessProof(READINESS_SECRET, challenge, yield* response.text),
-    );
-  }).pipe(
-    Effect.provide(
-      Layer.merge(layerServer({ desktopReadinessSecret: READINESS_SECRET }), NodeCrypto.layer),
-    ),
-  ),
-);
-
-it.live("does not answer readiness challenges without a launch secret", () =>
-  Effect.gen(function* () {
-    const response = yield* HttpClient.get(
-      `${DESKTOP_READINESS_PROOF_PATH}?${DESKTOP_READINESS_CHALLENGE_PARAM}=c7e1`,
-    );
-
-    assert.strictEqual(response.status, 404);
-  }).pipe(Effect.provide(layerServer({}))),
 );
 
 it.live("refuses static paths that climb out of the static directory", () =>

@@ -77,8 +77,8 @@ With the default trace level and timing, the server file keeps only some fast ro
 
 ### Redaction
 
-- The value of the `wsTicket` query parameter becomes `<redacted>` anywhere in a trace file record. Spans sent over OTLP get the same redaction in their URL attributes, logged causes and failures.
-- On HTTP spans, the values of these query parameters become `REDACTED`: `token`, `pairingUrl`, `code`, `state`, `challenge`, `access_token`, `api_key`, `apikey` and `key`, plus Effect's defaults for signed cloud storage URLs.
+- The values of the `wsTicket` and `token` URL parameters and of a `Bearer` token become `<redacted>` anywhere in a trace file record. The server log uses the same list, which is in `packages/shared/src/credentialRedaction.ts`. Spans sent over OTLP get the same redaction in their URL attributes, logged messages, logged causes and failures.
+- On HTTP spans, the values of these query parameters become `REDACTED`: `token`, `pairingUrl`, `code`, `state`, `access_token`, `api_key`, `apikey` and `key`, plus Effect's defaults for signed cloud storage URLs.
 - Pairing tokens travel in request bodies and session tokens in the `authorization` header or a cookie. Spans record neither bodies nor headers.
 
 ## Export to an OTLP collector

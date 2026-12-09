@@ -271,7 +271,6 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
     noBrowser,
     startupPresentation,
     desktopBootstrapSecret: bootstrap?.desktopBootstrapSecret,
-    desktopReadinessSecret: bootstrap?.desktopReadinessSecret,
     controlFd: bootstrap?.controlFd,
     logWebSocketEvents:
       firstOf(Option.getOrUndefined(flags.logWebSocketEvents), env.logWebSocketEvents) ??

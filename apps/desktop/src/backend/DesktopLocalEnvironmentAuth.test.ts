@@ -28,13 +28,9 @@ const config: DesktopBackendManager.DesktopBackendStartConfig = {
     port: 3773,
     host: "127.0.0.1",
     desktopBootstrapSecret: "desktop-secret",
-    desktopReadinessSecret: "readiness-secret",
+    controlFd: 4,
     stateDir: "/home/user/.electron-effect-starter/userdata",
   },
-  readinessProbe: Effect.succeed({
-    path: "/.well-known/starter/desktop-readiness?challenge=abc",
-    accept: () => Effect.succeed(true),
-  }),
 };
 
 const tokenResponse = (request: HttpClientRequest.HttpClientRequest) =>

@@ -309,7 +309,8 @@ describe("observability", () => {
           Effect.withSpan("GET", { kind: "server" }),
           Effect.provideService(Tracer.Tracer, tracer),
         );
-        yield* Effect.die(new Error(`RequestParseError (GET ${url})`)).pipe(
+        yield* Effect.logInfo("pair at http://127.0.0.1:3773/pair#token=pairing-secret").pipe(
+          Effect.andThen(Effect.die(new Error(`RequestParseError (GET ${url})`))),
           Effect.tapCause((cause) => Effect.logError(cause)),
           Effect.withSpan("ws.upgrade"),
           Effect.provideService(Tracer.Tracer, tracer),
@@ -322,7 +323,7 @@ describe("observability", () => {
         const exported = delegates.map((span) =>
           JSON.stringify({
             attributes: Object.fromEntries(span.attributes),
-            events: span.events.map(([, , attributes]) => attributes),
+            events: span.events.map(([name, , attributes]) => ({ name, attributes })),
             exit:
               span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
                 ? Cause.pretty(span.status.exit.cause)
@@ -331,6 +332,7 @@ describe("observability", () => {
         );
         for (const text of [written, ...exported]) {
           assert.notInclude(text, "ticket-secret");
+          assert.notInclude(text, "pairing-secret");
         }
         assert.include(written, "wsTicket=<redacted>&clientSurface=web");
         assert.include(exported.join("\n"), "effect.cause");

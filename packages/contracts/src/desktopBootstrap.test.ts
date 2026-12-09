@@ -13,12 +13,12 @@ const bootstrap = {
   port: 4310,
   host: "127.0.0.1",
   desktopBootstrapSecret: "secret",
-  desktopReadinessSecret: "readiness",
+  controlFd: 4,
   stateDir: "/home/user/.starter",
 };
 
 describe("DesktopBackendBootstrap", () => {
-  it("decodes a launch without a control channel or dev URL", () => {
+  it("decodes a launch without a dev URL", () => {
     expect(decodeBootstrap(JSON.stringify(bootstrap))).toEqual(Exit.succeed(bootstrap));
   });
 
@@ -32,16 +32,13 @@ describe("DesktopBackendBootstrap", () => {
     );
   });
 
-  it.each(["desktopBootstrapSecret", "desktopReadinessSecret"] as const)(
-    "rejects an empty or blank %s",
-    (field) => {
-      for (const value of ["", "   "]) {
-        expect(
-          Exit.isFailure(decodeBootstrap(JSON.stringify({ ...bootstrap, [field]: value }))),
-        ).toBe(true);
-      }
-    },
-  );
+  it("rejects an empty or blank bootstrap secret", () => {
+    for (const desktopBootstrapSecret of ["", "   "]) {
+      expect(
+        Exit.isFailure(decodeBootstrap(JSON.stringify({ ...bootstrap, desktopBootstrapSecret }))),
+      ).toBe(true);
+    }
+  });
 });
 
 describe("DesktopServerRuntimeState", () => {

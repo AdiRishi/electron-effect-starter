@@ -75,18 +75,17 @@ The stream shows changes made by the running server. A link that the `pair` comm
 
 `EnvironmentHttpApi` in `packages/contracts/src/environmentHttp.ts` declares the HTTP API. The paths are in `AUTH_HTTP_PATHS` and `ENVIRONMENT_DESCRIPTOR_PATH`.
 
-| Method and path                              | Auth                                        | Purpose                                                                   |
-| -------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| `GET /.well-known/starter/environment`       | None                                        | The environment id, label, platform, server version and protocol version. |
-| `POST /api/auth/bootstrap`                   | A pairing code or desktop token in the body | Exchange it for a session.                                                |
-| `GET /api/auth/session`                      | Optional                                    | Whether the caller is signed in, with its role, scopes and expiry.        |
-| `POST /api/auth/ws-ticket`                   | Session                                     | Mint a WebSocket ticket.                                                  |
-| `POST /api/auth/logout`                      | Session                                     | Revoke the caller's session.                                              |
-| `POST /api/auth/sessions/revoke`             | `auth:manage`                               | Revoke another session.                                                   |
-| `POST /api/auth/pairing-links`               | `auth:manage`                               | Create a pairing link.                                                    |
-| `POST /api/auth/pairing-links/revoke`        | `auth:manage`                               | Revoke a pairing link.                                                    |
-| `GET /.well-known/starter/desktop-readiness` | None                                        | Answer the desktop app's readiness challenge.                             |
-| `GET /ws`                                    | Ticket, cookie or bearer token              | The WebSocket RPC endpoint.                                               |
+| Method and path                        | Auth                                        | Purpose                                                                   |
+| -------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
+| `GET /.well-known/starter/environment` | None                                        | The environment id, label, platform, server version and protocol version. |
+| `POST /api/auth/bootstrap`             | A pairing code or desktop token in the body | Exchange it for a session.                                                |
+| `GET /api/auth/session`                | Optional                                    | Whether the caller is signed in, with its role, scopes and expiry.        |
+| `POST /api/auth/ws-ticket`             | Session                                     | Mint a WebSocket ticket.                                                  |
+| `POST /api/auth/logout`                | Session                                     | Revoke the caller's session.                                              |
+| `POST /api/auth/sessions/revoke`       | `auth:manage`                               | Revoke another session.                                                   |
+| `POST /api/auth/pairing-links`         | `auth:manage`                               | Create a pairing link.                                                    |
+| `POST /api/auth/pairing-links/revoke`  | `auth:manage`                               | Revoke a pairing link.                                                    |
+| `GET /ws`                              | Ticket, cookie or bearer token              | The WebSocket RPC endpoint.                                               |
 
 Errors use the tagged errors in `packages/contracts/src/environmentHttp.ts`. A missing or rejected credential is `401` with `code: "auth_invalid"`. A missing scope is `403` with `code: "insufficient_scope"` and the scope it needs. Responses that carry a credential set `cache-control: no-store`.
 

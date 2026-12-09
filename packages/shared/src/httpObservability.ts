@@ -12,7 +12,6 @@ export const layer = Layer.effect(
     "pairingUrl",
     "code",
     "state",
-    "challenge",
     "access_token",
     "api_key",
     "apikey",

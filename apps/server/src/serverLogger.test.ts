@@ -61,8 +61,8 @@ it.effect("WebSocket tickets are redacted from log messages and causes", () =>
     const fileLog = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(serverLogPath));
 
     for (const output of [printed.join("\n"), fileLog]) {
-      assert.include(output, "wsTicket=[redacted]");
-      assert.include(output, "Upgrade failed for /ws?protocolVersion=1&wsTicket=[redacted]");
+      assert.include(output, "wsTicket=<redacted>");
+      assert.include(output, "Upgrade failed for /ws?protocolVersion=1&wsTicket=<redacted>");
       assert.notInclude(output, "message-ticket");
       assert.notInclude(output, "cause-ticket");
     }
@@ -118,7 +118,7 @@ it.effect("redacts WebSocket tickets from a cause passed as a log field", () =>
       cause: Cause.fail(new UpgradeFailed({ url: "/ws?protocolVersion=1&wsTicket=field-ticket" })),
     });
 
-    assert.include(output, "Upgrade failed for /ws?protocolVersion=1&wsTicket=[redacted]");
+    assert.include(output, "Upgrade failed for /ws?protocolVersion=1&wsTicket=<redacted>");
     assert.notInclude(output, "field-ticket");
   }),
 );

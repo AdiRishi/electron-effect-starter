@@ -1,10 +1,5 @@
 import type { DesktopBackendBootstrap } from "@starter/contracts";
 import { currentDesktopBootstrapToken } from "@starter/shared/desktopBootstrapToken";
-import {
-  DESKTOP_READINESS_CHALLENGE_PARAM,
-  DESKTOP_READINESS_PROOF_PATH,
-  isValidDesktopReadinessProof,
-} from "@starter/shared/desktopReadinessProof";
 import * as HostProcess from "@starter/shared/HostProcess";
 import * as NetService from "@starter/shared/Net";
 import * as Clock from "effect/Clock";
@@ -143,23 +138,10 @@ const make = Effect.gen(function* () {
 
   const resolve = Effect.gen(function* () {
     const { port: backendPort } = yield* port;
-    // A secret per launch: only the backend started with it can pass that launch's probe.
-    const readinessSecret = Hex.encode(yield* random.randomBytes(32));
-    const readinessProbe = Effect.gen(function* () {
-      const challenge = Hex.encode(yield* random.randomBytes(16));
-      return {
-        path: `${DESKTOP_READINESS_PROOF_PATH}?${DESKTOP_READINESS_CHALLENGE_PARAM}=${challenge}`,
-        accept: (body: string) =>
-          isValidDesktopReadinessProof(readinessSecret, challenge, body).pipe(
-            Effect.provideService(Mac.Mac, mac),
-          ),
-      };
-    });
     const bootstrap: DesktopBackendBootstrap = {
       port: backendPort,
       host: DESKTOP_BACKEND_BIND_HOST,
       desktopBootstrapSecret: bootstrapSecret,
-      desktopReadinessSecret: readinessSecret,
       controlFd: DESKTOP_BACKEND_CONTROL_FD,
       stateDir: environment.stateDir,
       ...Option.match(environment.devServerUrl, {
@@ -181,7 +163,6 @@ const make = Effect.gen(function* () {
       env: backendChildEnv(),
       httpBaseUrl: new URL(`http://${DESKTOP_BACKEND_BIND_HOST}:${backendPort}`),
       bootstrap,
-      readinessProbe,
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
   }).pipe(Effect.withSpan("DesktopBackendConfiguration.resolve"));
 
