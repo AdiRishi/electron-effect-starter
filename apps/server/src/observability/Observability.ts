@@ -1,6 +1,6 @@
 import * as HostProcess from "@starter/shared/HostProcess";
 import * as HttpObservability from "@starter/shared/httpObservability";
-import { makeLocalFileTracer, makeTraceSink } from "@starter/shared/observability";
+import { makeLocalFileTracer } from "@starter/shared/observability";
 import * as SharedObservability from "@starter/shared/observability";
 import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
@@ -32,12 +32,6 @@ export const layer = Layer.unwrap(
 
     const layerTracer = Layer.unwrap(
       Effect.gen(function* () {
-        const sink = yield* makeTraceSink({
-          filePath: config.serverTracePath,
-          maxBytes: config.traceMaxBytes,
-          maxFiles: config.traceMaxFiles,
-          batchWindowMs: config.traceBatchWindowMs,
-        });
         const delegate =
           config.otlpTracesUrl === undefined
             ? undefined
@@ -53,7 +47,6 @@ export const layer = Layer.unwrap(
           maxBytes: config.traceMaxBytes,
           maxFiles: config.traceMaxFiles,
           batchWindowMs: config.traceBatchWindowMs,
-          sink,
           sampleRoutineSpans: ServerConfig.sampleRoutineSpans(config),
           ...(delegate ? { delegate } : {}),
         });

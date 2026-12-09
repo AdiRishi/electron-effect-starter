@@ -12,6 +12,7 @@ import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -354,12 +355,17 @@ const layerTracing = Layer.unwrap(
     const layerTracer = Layer.unwrap(
       Effect.gen(function* () {
         const tracePath = environment.path.join(environment.logDir, "desktop.trace.ndjson");
-        const sink = yield* makeTraceSink({
-          filePath: tracePath,
-          maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
-          maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
-          batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
-        });
+        const opened = yield* Effect.exit(
+          makeTraceSink({
+            filePath: tracePath,
+            maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
+            maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+            batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
+          }),
+        );
+        // An unwritable log directory leaves the default tracer in place, so the app still starts.
+        if (Exit.isFailure(opened)) return Layer.empty;
+        const sink = opened.value;
         // Unscoped: Electron can exit without closing the app scope, e.g. when the display drops.
         process.once("exit", sink.flushSync);
         const delegate =

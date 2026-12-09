@@ -104,7 +104,6 @@ describe("observability", () => {
           push: (r) => names.push(r.name),
           flush: Effect.void,
           flushSync: () => {},
-          close: () => Effect.void,
         },
         delegate: Tracer.make({
           span: (options) => {
@@ -161,7 +160,7 @@ describe("observability", () => {
 
   nodeServicesIt("node services", (it) => {
     it.effect(
-      "keeps trace producers responsive during a slow write, bounds the backlog, and drains on close",
+      "keeps trace producers responsive during a slow write, bounds the backlog, and drains on flush",
       () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
@@ -196,7 +195,7 @@ describe("observability", () => {
           for (let index = 0; index < 3; index++)
             sink.push({ ...makeRecord("large"), attributes: { payload: "x".repeat(2_000_000) } });
           const closing = yield* Effect.forkChild(
-            sink.close().pipe(Effect.tap(() => Ref.set(closed, true))),
+            sink.flush.pipe(Effect.tap(() => Ref.set(closed, true))),
           );
           yield* Effect.yieldNow;
           assert.isFalse(yield* Ref.get(closed));
@@ -259,7 +258,7 @@ describe("observability", () => {
         for (let index = 0; index < 256; index += 1) {
           sink.push(makeRecord("threshold", `${index}-${"x".repeat(48)}`));
         }
-        yield* sink.close();
+        yield* sink.flush;
 
         const matchingFiles = (yield* fileSystem.readDirectory(tempDir)).filter(
           (entry) => entry === "shared.trace.ndjson" || entry.startsWith("shared.trace.ndjson."),
@@ -301,7 +300,7 @@ describe("observability", () => {
             },
           }),
         });
-        const url = "/ws?wsTicket=ticket-secret&dpop=proof-secret&clientSurface=web";
+        const url = "/ws?wsTicket=ticket-secret&clientSurface=web";
 
         yield* Effect.annotateCurrentSpan({
           "url.full": `http://127.0.0.1:3773${url}`,
@@ -317,7 +316,7 @@ describe("observability", () => {
           Effect.provide(Logger.layer([Logger.tracerLogger], { mergeWithExisting: false })),
           Effect.exit,
         );
-        yield* sink.close();
+        yield* sink.flush;
 
         const written = yield* fileSystem.readFileString(tracePath);
         const exported = delegates.map((span) =>
@@ -332,9 +331,8 @@ describe("observability", () => {
         );
         for (const text of [written, ...exported]) {
           assert.notInclude(text, "ticket-secret");
-          assert.notInclude(text, "proof-secret");
         }
-        assert.include(written, "wsTicket=<redacted>&dpop=<redacted>&clientSurface=web");
+        assert.include(written, "wsTicket=<redacted>&clientSurface=web");
         assert.include(exported.join("\n"), "effect.cause");
       }),
     );

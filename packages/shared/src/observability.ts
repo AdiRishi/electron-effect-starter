@@ -111,13 +111,6 @@ export interface TraceSinkOptions {
   readonly maxBytes: number;
   readonly maxFiles: number;
   readonly batchWindowMs: number;
-  readonly onFlush?: (stats: TraceSinkFlushStats) => Effect.Effect<void>;
-}
-
-export interface TraceSinkFlushStats {
-  readonly logicalWriteBytes: number;
-  readonly count: number;
-  readonly durationMs: number;
 }
 
 export interface TraceSink {
@@ -126,7 +119,6 @@ export interface TraceSink {
   flush: Effect.Effect<void>;
   /** Appends buffered records synchronously, for process exit where async writes never land. */
   flushSync: () => void;
-  close: () => Effect.Effect<void>;
 }
 
 export interface LocalFileTracerOptions extends TraceSinkOptions {
@@ -357,8 +349,8 @@ function spanToTraceRecord(span: SerializableSpan): TraceRecord {
   };
 }
 
-// WebSocket tickets and their DPoP proofs ride in URL queries and stay valid after the request.
-const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
+// WebSocket tickets ride in URL queries and stay valid after the request.
+const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket)=[^&#"\\\s]*/g;
 
 const redactUrlCredentials = (text: string) =>
   text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
@@ -379,11 +371,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   let writeFailing = false;
   let droppedCount = 0;
   let failureReported = false;
-  let pendingFlushStats: TraceSinkFlushStats = {
-    logicalWriteBytes: 0,
-    count: 0,
-    durationMs: 0,
-  };
 
   const flushBuffered = Effect.gen(function* () {
     if (buffer.length === 0) {
@@ -410,7 +397,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         .slice(persistedCount, nextIndex)
         .map((record) => record.text)
         .join("");
-      const startedAt = performance.now();
       const written = yield* sink.write(chunk).pipe(Effect.result);
       if (Result.isFailure(written)) {
         // Drop the batch after disk failure to avoid an ever-growing retry backlog.
@@ -419,11 +405,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         return;
       }
       writeFailing = false;
-      pendingFlushStats = {
-        logicalWriteBytes: pendingFlushStats.logicalWriteBytes + chunkBytes,
-        count: pendingFlushStats.count + nextIndex - persistedCount,
-        durationMs: pendingFlushStats.durationMs + Math.max(0, performance.now() - startedAt),
-      };
       persistedCount = nextIndex;
     }
   });
@@ -433,15 +414,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
       Effect.gen(function* () {
         const droppedAtStart = droppedCount;
         yield* flushBuffered;
-        const stats = pendingFlushStats;
-        pendingFlushStats = {
-          logicalWriteBytes: 0,
-          count: 0,
-          durationMs: 0,
-        };
-        if (stats.count > 0 && options.onFlush) {
-          yield* options.onFlush(stats).pipe(Effect.ignore);
-        }
         if (droppedCount > 0 && !failureReported) {
           failureReported = true;
           yield* Effect.logWarning(
@@ -521,7 +493,6 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         return;
       }
     },
-    close: () => flush,
   } satisfies TraceSink;
 });
 
@@ -651,7 +622,6 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
       maxBytes: options.maxBytes,
       maxFiles: options.maxFiles,
       batchWindowMs: options.batchWindowMs,
-      ...(options.onFlush ? { onFlush: options.onFlush } : {}),
     }));
 
   const delegate =
