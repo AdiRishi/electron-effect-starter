@@ -10,6 +10,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { EnvironmentRpcClient } from "../rpc/client.ts";
 import type { ClientRuntimeContext } from "./runtime.ts";
 
+export interface AuthAccessState {
+  readonly revision: number;
+  readonly access: AuthAccessSnapshot;
+}
+
 function upsertByKey<A>(
   values: ReadonlyArray<A>,
   next: A,
@@ -19,46 +24,59 @@ function upsertByKey<A>(
   return [...values.filter((value) => key(value) !== nextKey), next];
 }
 
+/**
+ * A snapshot replaces everything, including the revision, because each
+ * subscription counts again from zero. A change at or below the current
+ * revision was already applied.
+ */
 export function applyAuthAccessStreamEvent(
-  current: AuthAccessSnapshot,
+  current: AuthAccessState | undefined,
   event: AuthAccessStreamEvent,
-): AuthAccessSnapshot {
+): AuthAccessState | undefined {
+  if (event.type === "snapshot") return { revision: event.revision, access: event.payload };
+  if (current === undefined || event.revision <= current.revision) return current;
+  const { access } = current;
   switch (event.type) {
-    case "snapshot":
-      return event.payload;
     case "pairingLinkUpserted":
       return {
-        ...current,
-        pairingLinks: upsertByKey(current.pairingLinks, event.payload, (value) => value.id),
+        revision: event.revision,
+        access: {
+          ...access,
+          pairingLinks: upsertByKey(access.pairingLinks, event.payload, (value) => value.id),
+        },
       };
     case "pairingLinkRemoved":
       return {
-        ...current,
-        pairingLinks: current.pairingLinks.filter((value) => value.id !== event.payload.id),
+        revision: event.revision,
+        access: {
+          ...access,
+          pairingLinks: access.pairingLinks.filter((value) => value.id !== event.payload.id),
+        },
       };
     case "clientUpserted":
       return {
-        ...current,
-        clientSessions: upsertByKey(
-          current.clientSessions,
-          event.payload,
-          (value) => value.sessionId,
-        ),
+        revision: event.revision,
+        access: {
+          ...access,
+          clientSessions: upsertByKey(
+            access.clientSessions,
+            event.payload,
+            (value) => value.sessionId,
+          ),
+        },
       };
     case "clientRemoved":
       return {
-        ...current,
-        clientSessions: current.clientSessions.filter(
-          (value) => value.sessionId !== event.payload.sessionId,
-        ),
+        revision: event.revision,
+        access: {
+          ...access,
+          clientSessions: access.clientSessions.filter(
+            (value) => value.sessionId !== event.payload.sessionId,
+          ),
+        },
       };
   }
 }
-
-export const EMPTY_AUTH_ACCESS_SNAPSHOT: AuthAccessSnapshot = {
-  pairingLinks: [],
-  clientSessions: [],
-};
 
 /** Pairing links and client sessions, live. Needs the `auth:manage` scope. */
 export function createAuthAccessAtom<E>(context: ClientRuntimeContext<E>) {
@@ -70,10 +88,10 @@ export function createAuthAccessAtom<E>(context: ClientRuntimeContext<E>) {
         ),
       ).pipe(
         Stream.mapAccum(
-          () => EMPTY_AUTH_ACCESS_SNAPSHOT,
+          (): AuthAccessState | undefined => undefined,
           (current, event) => {
             const next = applyAuthAccessStreamEvent(current, event);
-            return [next, [next]] as const;
+            return [next, next === undefined || next === current ? [] : [next.access]] as const;
           },
         ),
       ),

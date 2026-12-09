@@ -122,6 +122,17 @@ it.layer(layer)("EnvironmentAuth", (it) => {
     }),
   );
 
+  it.effect("an expired session cannot be revoked", () =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const session = yield* signIn(credentialOf(yield* auth.issueStartupPairingUrl(ORIGIN)));
+
+      yield* TestClock.adjust("30 days");
+
+      assert.isFalse(yield* auth.revokeSession(session.sessionId));
+    }),
+  );
+
   it.effect("a session cookie is refused from a foreign origin", () =>
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;

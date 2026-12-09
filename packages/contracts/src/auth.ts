@@ -201,15 +201,15 @@ export const AuthAccessStreamEvent = Schema.Union([
 ]);
 export type AuthAccessStreamEvent = typeof AuthAccessStreamEvent.Type;
 
-export class AuthAccessStreamError extends Schema.TaggedError<AuthAccessStreamError>()(
-  "AuthAccessStreamError",
-  { message: Schema.String },
-) {}
+export class AuthAccessStreamError extends Schema.TaggedError<
+  AuthAccessStreamError,
+  { readonly brand: unique symbol }
+>()("AuthAccessStreamError", { message: Schema.String }) {}
 
-export class EnvironmentAuthorizationError extends Schema.TaggedError<EnvironmentAuthorizationError>()(
-  "EnvironmentAuthorizationError",
-  {
-    message: Schema.String,
-    requiredScope: AuthScope,
-  },
-) {}
+export class EnvironmentAuthorizationError extends Schema.TaggedError<
+  EnvironmentAuthorizationError,
+  { readonly brand: unique symbol }
+>()("EnvironmentAuthorizationError", {
+  message: Schema.String,
+  requiredScope: AuthScope,
+}) {}

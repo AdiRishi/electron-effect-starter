@@ -23,37 +23,37 @@ const DeclaredEnvironmentHttpError = Schema.Union([
 type DeclaredEnvironmentHttpError = typeof DeclaredEnvironmentHttpError.Type;
 const isDeclaredEnvironmentHttpError = Schema.is(DeclaredEnvironmentHttpError);
 
-export class EnvironmentHttpFetchError extends Schema.TaggedError<EnvironmentHttpFetchError>()(
-  "EnvironmentHttpFetchError",
-  { requestUrl: Schema.String, cause: Schema.Defect() },
-) {
+class EnvironmentHttpFetchError extends Schema.TaggedError<
+  EnvironmentHttpFetchError,
+  { readonly brand: unique symbol }
+>()("EnvironmentHttpFetchError", { requestUrl: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Could not reach ${this.requestUrl}.`;
   }
 }
 
-export class EnvironmentHttpInvalidResponseError extends Schema.TaggedError<EnvironmentHttpInvalidResponseError>()(
-  "EnvironmentHttpInvalidResponseError",
-  { requestUrl: Schema.String, cause: Schema.Defect() },
-) {
+class EnvironmentHttpInvalidResponseError extends Schema.TaggedError<
+  EnvironmentHttpInvalidResponseError,
+  { readonly brand: unique symbol }
+>()("EnvironmentHttpInvalidResponseError", { requestUrl: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `${this.requestUrl} returned a response this client could not read.`;
   }
 }
 
-export class EnvironmentHttpStatusError extends Schema.TaggedError<EnvironmentHttpStatusError>()(
-  "EnvironmentHttpStatusError",
-  { requestUrl: Schema.String, status: Schema.Number },
-) {
+class EnvironmentHttpStatusError extends Schema.TaggedError<
+  EnvironmentHttpStatusError,
+  { readonly brand: unique symbol }
+>()("EnvironmentHttpStatusError", { requestUrl: Schema.String, status: Schema.Number }) {
   override get message(): string {
     return `${this.requestUrl} returned status ${this.status}.`;
   }
 }
 
-export class EnvironmentHttpTimeoutError extends Schema.TaggedError<EnvironmentHttpTimeoutError>()(
-  "EnvironmentHttpTimeoutError",
-  { requestUrl: Schema.String, timeoutMs: Schema.Number },
-) {
+class EnvironmentHttpTimeoutError extends Schema.TaggedError<
+  EnvironmentHttpTimeoutError,
+  { readonly brand: unique symbol }
+>()("EnvironmentHttpTimeoutError", { requestUrl: Schema.String, timeoutMs: Schema.Number }) {
   override get message(): string {
     return `${this.requestUrl} did not answer within ${this.timeoutMs}ms.`;
   }

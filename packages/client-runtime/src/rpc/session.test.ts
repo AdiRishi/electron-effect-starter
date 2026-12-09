@@ -1,18 +1,17 @@
-import { ServerConfig, WS_METHODS } from "@starter/contracts";
+import { type NotesStreamEvent, ServerConfig, WS_METHODS } from "@starter/contracts";
 import { DEFAULT_SOCKET_ACK_WINDOW, splitSocketFrame } from "@starter/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 
-import { toServerClock } from "../clock.ts";
 import { preparedFor, SERVER_CONFIG, TARGET } from "../testing/fixtures.ts";
 import * as RpcSession from "./session.ts";
 
@@ -90,6 +89,10 @@ const RpcRequest = Schema.TaggedStruct("Request", {
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const isRpcRequest = Schema.is(RpcRequest);
+const RpcAck = Schema.TaggedStruct("Ack", {
+  requestId: Schema.Union([Schema.String, Schema.Number]),
+});
+const isRpcAck = Schema.is(RpcAck);
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 
 const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
@@ -264,27 +267,53 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
-  it.effect("records the server clock's offset from a probe", () =>
+  it.effect.each([
+    { name: "zero", pingInterval: 0 },
+    { name: "infinite", pingInterval: Duration.infinity },
+  ])("never pings or times out with a $name ping interval", ({ pingInterval }) =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady({ pingInterval });
+      const closed = yield* Effect.forkChild(Effect.flip(session.closed));
+
+      yield* TestClock.adjust("1 minute");
+
+      expect(sentPings(socket)).toHaveLength(0);
+      expect(closed.pollUnsafe()).toBeUndefined();
+    }),
+  );
+
+  it.effect("acknowledges a stream's chunks once per window", () =>
     Effect.gen(function* () {
       const { session, socket } = yield* connectReady();
-      const now = yield* Clock.currentTimeMillis;
-
-      const probe = yield* Effect.forkChild(session.probe);
-      const request = yield* awaitRequest(socket, 1);
-      expect(request).toMatchObject({ tag: WS_METHODS.serverProbe, payload: {} });
-      socket.serverMessage(
-        encodeJson({
-          _tag: "Exit",
-          requestId: request.id,
-          exit: {
-            _tag: "Success",
-            value: { serverTime: DateTime.formatIso(DateTime.makeUnsafe(now + 90_000)) },
-          },
-        }),
+      const received = yield* Queue.unbounded<NotesStreamEvent>();
+      yield* session.client[WS_METHODS.notesSubscribe]({}).pipe(
+        Stream.runForEach((event) => Queue.offer(received, event)),
+        Effect.forkChild,
       );
-      yield* Fiber.join(probe);
+      const request = yield* awaitRequest(socket, 1);
+      expect(request.tag).toBe(WS_METHODS.notesSubscribe);
+      const acks = () =>
+        socket.sent
+          .map((message) => decodeJson(message))
+          .filter(
+            (message) => isRpcAck(message) && String(message.requestId) === String(request.id),
+          );
 
-      expect(toServerClock(TARGET.environmentId, now)).toBe(now + 90_000);
+      const ackCounts: Array<number> = [];
+      for (let revision = 1; revision <= 2 * DEFAULT_SOCKET_ACK_WINDOW; revision++) {
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [{ type: "snapshot", revision, notes: [] }],
+          }),
+        );
+        expect((yield* Queue.take(received)).revision).toBe(revision);
+        yield* TestClock.adjust(0);
+        ackCounts.push(acks().length);
+      }
+
+      expect(ackCounts).toEqual([0, 0, 0, 1, 1, 1, 1, 2]);
     }),
   );
 });

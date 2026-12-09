@@ -2,7 +2,7 @@ import * as Option from "effect/Option";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
-export const DEFAULT_BASE_DIR_NAME = ".electron-effect-starter";
+const DEFAULT_BASE_DIR_NAME = ".electron-effect-starter";
 
 function normalizeConfiguredBaseDir(home: Option.Option<string>): Option.Option<string> {
   return Option.filter(

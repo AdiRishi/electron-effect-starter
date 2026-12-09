@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 
-export const APP_DISPLAY_NAME = "Electron Effect Starter";
+const APP_DISPLAY_NAME = "Electron Effect Starter";
 const APP_USER_MODEL_ID = "com.example.electron-effect-starter";
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>

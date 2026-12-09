@@ -10,11 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 /** Every RPC method declares its scope here, so a new method cannot ship unauthorized. */
-export const RPC_REQUIRED_SCOPES = {
+const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverProbe]: "app:read",
-  [WS_METHODS.serverGetConfig]: "app:read",
   [WS_METHODS.subscribeServerConfig]: "app:read",
-  [WS_METHODS.subscribeServerLifecycle]: "app:read",
   [WS_METHODS.subscribeAuthAccess]: "auth:manage",
   [WS_METHODS.notesList]: "app:read",
   [WS_METHODS.notesSubscribe]: "app:read",
@@ -25,7 +23,7 @@ export const RPC_REQUIRED_SCOPES = {
 
 const requiredScopes: ReadonlyMap<string, AuthScope> = new Map(Object.entries(RPC_REQUIRED_SCOPES));
 
-export const rpcAuthorizationError = (requiredScope: AuthScope) =>
+const rpcAuthorizationError = (requiredScope: AuthScope) =>
   new EnvironmentAuthorizationError({
     message: `This client is missing the ${requiredScope} scope.`,
     requiredScope,

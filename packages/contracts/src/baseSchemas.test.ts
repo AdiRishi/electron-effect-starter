@@ -1,104 +1,55 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
-  ForwardCompatibleArray,
-  ForwardCompatibleOptional,
-  ForwardCompatibleUnion,
-  ForwardCompatibleUnionArray,
-  isUnknownUnionMember,
-  OmittedWhenNull,
+  NonNegativeInt,
+  NoteId,
+  PortSchema,
+  PositiveInt,
   TrimmedNonEmptyString,
-  UnknownUnionMember,
 } from "./baseSchemas.ts";
-
-const at = "2026-10-05T00:00:00.000Z";
-const Shape = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("circle"), radius: Schema.Number, at: Schema.DateTimeUtc }),
-  Schema.Struct({ kind: Schema.Literal("square"), side: Schema.Number }),
-]);
-const members = Shape.members;
-const fromWire = <S extends Schema.Top>(schema: S) =>
-  Schema.decodeUnknownSync(Schema.toCodecJson(schema) as never) as (value: unknown) => S["Type"];
 
 describe("TrimmedNonEmptyString", () => {
   const decode = Schema.decodeUnknownExit(TrimmedNonEmptyString);
+  const encode = Schema.encodeUnknownExit(TrimmedNonEmptyString);
 
   it("trims edges and rejects whitespace-only values", () => {
     expect(decode("  title  ")).toEqual(Exit.succeed("title"));
     expect(Exit.isFailure(decode("   "))).toBe(true);
   });
-});
 
-describe("ForwardCompatibleArray", () => {
-  it("decodes elements through their own codec and drops ones it cannot read", () => {
-    const shapes = ForwardCompatibleArray(Shape);
-    const exit = Schema.toCodecJson(Schema.Exit(shapes, Schema.Never, Schema.Never));
-    const wire = [
-      { kind: "circle", radius: 1, at },
-      { kind: "triangle" },
-      { kind: "square", side: "wide" },
-    ];
-    const decoded = fromWire(shapes)(wire);
-    expect(decoded).toHaveLength(1);
-    expect(DateTime.isDateTime((decoded[0] as { at: unknown }).at)).toBe(true);
-    expect(Schema.decodeSync(exit)({ _tag: "Success", value: wire })).toEqual(
-      Exit.succeed(decoded),
-    );
-    expect(Schema.encodeSync(exit)(Exit.succeed(decoded))).toEqual({
-      _tag: "Success",
-      value: [wire[0]],
-    });
+  it("refuses to encode a whitespace-only value that would reach the wire empty", () => {
+    expect(Exit.isFailure(encode("   "))).toBe(true);
   });
 });
 
-describe("ForwardCompatibleOptional", () => {
-  const Settings = Schema.Struct({ mode: ForwardCompatibleOptional(Schema.Literals(["a", "b"])) });
-  const encodeSettings = Schema.encodeUnknownSync(Schema.toCodecJson(Settings));
+describe("entity ids", () => {
+  const decode = Schema.decodeUnknownExit(NoteId);
 
-  it("encodes back to JSON after dropping a value it cannot read", () => {
-    expect(encodeSettings(fromWire(Settings)({ mode: "future" }))).toEqual({});
+  it("trims an id and rejects a blank one", () => {
+    expect(decode(" note-1 ")).toEqual(Exit.succeed("note-1"));
+    expect(Exit.isFailure(decode(""))).toBe(true);
+    expect(Exit.isFailure(decode("  "))).toBe(true);
   });
 });
 
-describe("OmittedWhenNull", () => {
-  const Settings = Schema.Struct({ mode: OmittedWhenNull(Schema.Literals(["a", "b"])) });
-  const decodeSettings = fromWire(Settings);
-  const encodeSettings = Schema.encodeUnknownSync(Schema.toCodecJson(Settings));
+describe("integer schemas", () => {
+  const accepts = (schema: Schema.Codec<number>, value: number) =>
+    Exit.isSuccess(Schema.decodeExit(schema)(value));
 
-  it("decodes a missing or unknown value as null and omits null on the wire", () => {
-    expect(decodeSettings({})).toEqual({ mode: null });
-    expect(decodeSettings({ mode: "future" })).toEqual({ mode: null });
-    expect(encodeSettings({ mode: null })).toEqual({});
-    expect(encodeSettings({ mode: "a" })).toEqual({ mode: "a" });
-  });
-});
-
-describe("ForwardCompatibleUnion", () => {
-  const decode = fromWire(ForwardCompatibleUnion(members, "kind"));
-
-  it("decodes a member from a newer server as unknown", () => {
-    const decoded = decode({ kind: "triangle", corners: 3 });
-    expect(isUnknownUnionMember(decoded)).toBe(true);
-    expect(decoded).toEqual(new UnknownUnionMember("kind", "triangle"));
-  });
-
-  it("still fails a known member whose payload is broken", () => {
-    expect(() => decode({ kind: "square", side: "wide" })).toThrow();
-  });
-});
-
-describe("ForwardCompatibleUnionArray", () => {
-  const decode = fromWire(ForwardCompatibleUnionArray(members, "kind"));
-
-  it("drops members a newer server added and keeps the rest", () => {
-    const decoded = decode([
-      { kind: "triangle" },
-      { kind: "circle", radius: 1, at },
-      { kind: "square", side: 2 },
+  it("bounds ports to the TCP range", () => {
+    expect([0, 1, 65535, 65536, 80.5].map((value) => accepts(PortSchema, value))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
     ]);
-    expect(decoded.map((shape) => shape.kind)).toEqual(["circle", "square"]);
+  });
+
+  it("starts PositiveInt at 1 and NonNegativeInt at 0", () => {
+    expect([-1, 0, 1].map((value) => accepts(PositiveInt, value))).toEqual([false, false, true]);
+    expect([-1, 0, 1].map((value) => accepts(NonNegativeInt, value))).toEqual([false, true, true]);
   });
 });

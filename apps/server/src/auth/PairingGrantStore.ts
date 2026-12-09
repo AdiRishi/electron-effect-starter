@@ -21,7 +21,7 @@ import type * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
-export interface BootstrapGrant {
+interface BootstrapGrant {
   readonly method: AuthBootstrapMethod;
   readonly role: AuthSessionRole;
   readonly scopes: AuthScopes;
@@ -37,23 +37,25 @@ export interface IssuedPairingCredential {
   readonly expiresAt: DateTime.Utc;
 }
 
-export type PairingLinkChange =
+type PairingLinkChange =
   | { readonly type: "pairingLinkUpserted"; readonly pairingLink: AuthPairingLink }
   | { readonly type: "pairingLinkRemoved"; readonly id: string };
 
-export class BootstrapCredentialInvalidError extends Schema.TaggedError<BootstrapCredentialInvalidError>()(
-  "BootstrapCredentialInvalidError",
-  { reason: Schema.Literals(["unknown", "expired", "unavailable"]) },
-) {
+class BootstrapCredentialInvalidError extends Schema.TaggedError<
+  BootstrapCredentialInvalidError,
+  { readonly brand: unique symbol }
+>()("BootstrapCredentialInvalidError", {
+  reason: Schema.Literals(["unknown", "expired", "unavailable"]),
+}) {
   override get message(): string {
     return `Bootstrap credential rejected (${this.reason}).`;
   }
 }
 
-export class PairingGrantStoreError extends Schema.TaggedError<PairingGrantStoreError>()(
-  "PairingGrantStoreError",
-  { operation: Schema.String, cause: Schema.Defect() },
-) {
+class PairingGrantStoreError extends Schema.TaggedError<
+  PairingGrantStoreError,
+  { readonly brand: unique symbol }
+>()("PairingGrantStoreError", { operation: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Pairing grant store failed to ${this.operation}.`;
   }
@@ -66,9 +68,10 @@ export interface PairingGrantStoreShape {
     readonly subject: string;
     readonly label?: string;
     readonly ttl?: Duration.Duration;
+    /** A dev server's startup link lasts {@link DEV_STARTUP_PAIRING_TTL} unless `ttl` is set. */
+    readonly purpose?: "startup";
   }) => Effect.Effect<IssuedPairingCredential, PairingGrantStoreError>;
   readonly listActive: Effect.Effect<ReadonlyArray<AuthPairingLink>, PairingGrantStoreError>;
-  readonly revoke: (id: string) => Effect.Effect<boolean, PairingGrantStoreError>;
   /**
    * Changes made by this process; a `pair` command in another process is not observed. Subscribe
    * before reading a snapshot so no change falls between them.
@@ -87,12 +90,14 @@ export class PairingGrantStore extends Context.Service<PairingGrantStore, Pairin
   "@starter/server/auth/PairingGrantStore",
 ) {}
 
-export const DEFAULT_PAIRING_TOKEN_TTL = Duration.minutes(5);
+const DEFAULT_PAIRING_TOKEN_TTL = Duration.minutes(5);
+// Dev servers restart often and print the link long before anyone opens it.
+const DEV_STARTUP_PAIRING_TTL = Duration.hours(24);
 const SEEDED_DESKTOP_TOKEN_TTL = Duration.hours(24);
 
 // Unambiguous characters only: pairing codes are read aloud and typed on phones.
-export const PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export const PAIRING_CODE_LENGTH = 16;
+const PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PAIRING_CODE_LENGTH = 16;
 // Bytes at or above this limit would bias the modulo, so they are drawn again.
 const PAIRING_CODE_REJECTION_LIMIT =
   Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
@@ -148,7 +153,12 @@ const make = Effect.gen(function* () {
     const id = yield* random.uuidV4().pipe(Effect.mapError(storeError("issue a pairing token")));
     const credential = yield* generatePairingCode;
     const createdAt = yield* DateTime.now;
-    const expiresAt = DateTime.addDuration(createdAt, input.ttl ?? DEFAULT_PAIRING_TOKEN_TTL);
+    const ttl =
+      input.ttl ??
+      (input.purpose === "startup" && config.devUrl !== undefined
+        ? DEV_STARTUP_PAIRING_TTL
+        : DEFAULT_PAIRING_TOKEN_TTL);
+    const expiresAt = DateTime.addDuration(createdAt, ttl);
     const record = {
       id,
       credential,
@@ -182,15 +192,6 @@ const make = Effect.gen(function* () {
     return records.map(toPairingLink);
   }).pipe(Effect.withSpan("PairingGrantStore.listActive"));
 
-  const revoke = Effect.fn("PairingGrantStore.revoke")(function* (id: string) {
-    const revokedAt = yield* DateTime.now;
-    const revoked = yield* pairingLinks
-      .revoke(id, revokedAt)
-      .pipe(Effect.mapError(storeError("revoke a pairing link")));
-    if (revoked) yield* PubSub.publish(changes, { type: "pairingLinkRemoved", id });
-    return revoked;
-  });
-
   const consume = Effect.fn("PairingGrantStore.consume")(function* (credential: string) {
     const now = yield* DateTime.now;
     if (
@@ -210,8 +211,8 @@ const make = Effect.gen(function* () {
       return desktopGrant;
     }
 
-    // Pairing codes are case-insensitive for people typing them.
-    const normalized = credential.trim().toUpperCase();
+    // Pairing codes are case-insensitive, and people type them in groups such as XXXX-XXXX.
+    const normalized = credential.replace(/[\s-]/g, "").toUpperCase();
     const consumed = yield* pairingLinks
       .consumeAvailable(normalized, now)
       .pipe(Effect.mapError(storeError("consume a pairing token")));
@@ -244,7 +245,6 @@ const make = Effect.gen(function* () {
   return PairingGrantStore.of({
     issueOneTimeToken,
     listActive,
-    revoke,
     subscribeChanges: PubSub.subscribe(changes),
     consume,
   });

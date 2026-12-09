@@ -21,10 +21,10 @@ import { mergeReleaseUpdateManifests } from "./merge-update-manifests.ts";
  * Checks the release pipeline offline: electron-builder configuration for every platform and
  * update feed, and the merge of per-architecture updater manifests the release job runs.
  */
-export class ReleaseSmokeError extends Schema.TaggedError<ReleaseSmokeError>()(
-  "ReleaseSmokeError",
-  { check: Schema.String },
-) {
+export class ReleaseSmokeError extends Schema.TaggedError<
+  ReleaseSmokeError,
+  { readonly brand: unique symbol }
+>()("ReleaseSmokeError", { check: Schema.String }) {
   override get message(): string {
     return `Release smoke check failed: ${this.check}`;
   }
@@ -46,9 +46,19 @@ const baseInput = {
 } as const;
 
 const checkBuildConfigs = Effect.gen(function* () {
-  const mac = yield* configFor({ ...baseInput, platform: "mac", target: "dmg" }, {});
+  const mac = yield* configFor(
+    { ...baseInput, platform: "mac", target: "dmg" },
+    { GITHUB_REPOSITORY: "example/electron-effect-starter" },
+  );
   yield* check(mac.appId === DESKTOP_APP_ID, "the app id is set");
-  yield* check(mac.publish === null, "a build without a feed publishes nowhere");
+  yield* check(
+    mac.publish === null,
+    "an unsigned macOS build has no update feed, since Squirrel.Mac rejects unsigned updates",
+  );
+  yield* check(
+    mac.afterPack.endsWith("prepare-server-compile-cache.cjs"),
+    "macOS prepares the server compile cache after packing",
+  );
   yield* check(
     mac.mac?.target.join(",") === "dmg,zip",
     "macOS builds a zip beside the DMG for electron-updater",
@@ -62,6 +72,15 @@ const checkBuildConfigs = Effect.gen(function* () {
     "an unsigned macOS build re-signs ad hoc after the fuse flip",
   );
 
+  const signedMac = yield* configFor(
+    { ...baseInput, signed: true, platform: "mac", target: "dmg" },
+    { GITHUB_REPOSITORY: "example/electron-effect-starter" },
+  );
+  yield* check(
+    signedMac.publish?.[0]?.provider === "github",
+    "a signed macOS build publishes to the GitHub release feed",
+  );
+
   const linuxGitHub = yield* configFor(
     { ...baseInput, platform: "linux", target: "AppImage" },
     { GITHUB_REPOSITORY: "example/electron-effect-starter" },
@@ -70,9 +89,12 @@ const checkBuildConfigs = Effect.gen(function* () {
   yield* check(
     githubFeed?.provider === "github" &&
       githubFeed.owner === "example" &&
-      githubFeed.repo === "electron-effect-starter" &&
-      githubFeed.channel === "latest",
+      githubFeed.repo === "electron-effect-starter",
     "GITHUB_REPOSITORY selects the GitHub release feed",
+  );
+  yield* check(
+    linuxGitHub.detectUpdateChannel === false && !("channel" in (githubFeed ?? {})),
+    "every build publishes to the single latest feed",
   );
   yield* check(
     linuxGitHub.appImage?.artifactName === "Electron-Effect-Starter-${arch}.${ext}",
@@ -81,6 +103,18 @@ const checkBuildConfigs = Effect.gen(function* () {
   yield* check(
     linuxGitHub.linux?.target.join(",") === "AppImage,deb",
     "Linux builds an AppImage and a deb",
+  );
+  yield* check(
+    linuxGitHub.linux?.syncDesktopName === true,
+    "the deb's desktop entry is named after the app's desktop id",
+  );
+  yield* check(
+    linuxGitHub.toolsets?.appimage === "1.0.3",
+    "AppImages use the maintained appimage toolset",
+  );
+  yield* check(
+    linuxGitHub.afterPack.endsWith("linux-after-pack.ts"),
+    "Linux clears shared write access and prepares the compile cache after packing",
   );
 
   const prerelease = yield* configFor(
@@ -94,9 +128,8 @@ const checkBuildConfigs = Effect.gen(function* () {
   yield* check(
     prereleaseFeed?.provider === "github" &&
       prereleaseFeed.repo === "updates" &&
-      prereleaseFeed.releaseType === "prerelease" &&
-      prereleaseFeed.channel === "prerelease",
-    "a prerelease version publishes to the prerelease channel of STARTER_DESKTOP_UPDATE_REPOSITORY",
+      prerelease.detectUpdateChannel === false,
+    "a prerelease version still publishes to the latest feed of STARTER_DESKTOP_UPDATE_REPOSITORY",
   );
 
   const linuxLocal = yield* configFor({ ...baseInput, platform: "linux", target: "AppImage" }, {});

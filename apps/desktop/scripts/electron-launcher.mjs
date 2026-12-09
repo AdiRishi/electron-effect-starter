@@ -17,8 +17,8 @@ const APP_DISPLAY_NAME = isDevelopment
   ? "Electron Effect Starter (Dev)"
   : "Electron Effect Starter";
 const APP_BUNDLE_ID = isDevelopment
-  ? `dev.electron-effect-starter.app.dev.${devBundleIdSuffix || "local"}`
-  : "dev.electron-effect-starter.app";
+  ? `com.example.electron-effect-starter.dev.${devBundleIdSuffix || "local"}`
+  : "com.example.electron-effect-starter";
 const LAUNCHER_VERSION = 1;
 const iconSourcePath = NodePath.join(desktopDir, "resources", "icon.png");
 // oxlint-disable-next-line starter/no-global-process-runtime -- Standalone launcher script has no Effect runtime.

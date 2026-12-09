@@ -7,10 +7,13 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { waitForHttpReady } from "./httpReadiness.ts";
 
-class NotReadyError extends Schema.TaggedError<NotReadyError>()("NotReadyError", {
-  requestUrl: Schema.String,
-  cause: Schema.Defect(),
-}) {}
+class NotReadyError extends Schema.TaggedError<NotReadyError, { readonly brand: unique symbol }>()(
+  "NotReadyError",
+  {
+    requestUrl: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {}
 
 const scriptedServer = (responses: ReadonlyArray<{ status: number; body?: string }>) => {
   const requestedUrls: Array<string> = [];

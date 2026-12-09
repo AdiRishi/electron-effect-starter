@@ -47,10 +47,6 @@ const fromLenientJsonString = new SchemaTransformation.Transformation(
   SchemaGetter.stringifyJson(),
 );
 
-const prettyJsonString = SchemaGetter.parseJson<string>().pipe(
-  SchemaGetter.compose(SchemaGetter.stringifyJson({ space: 2 })),
-);
-
 export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
   Schema.String.pipe(Schema.decodeTo(schema, fromLenientJsonString));
 
@@ -101,11 +97,3 @@ export function extractJsonObject(raw: string): string {
 
   return trimmed.slice(start);
 }
-
-export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>
-  Schema.fromJsonString(schema).pipe(
-    Schema.encode({
-      decode: prettyJsonString,
-      encode: prettyJsonString,
-    }),
-  );

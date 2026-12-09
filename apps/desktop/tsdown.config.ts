@@ -39,8 +39,9 @@ export default defineConfig([
     clean: false,
     deps: mainProcessDeps,
   },
-  // boot.cjs requires main.cjs and compileCache.cjs at runtime, and serverCompileCache.cjs is
-  // passed via --require to the child server, so each stays a standalone single-file bundle.
+  // boot.cjs requires main.cjs and compileCache.cjs at runtime, and the packaged server runs with
+  // --require compileCache.cjs. The release afterPack hook loads serverCompileCache.cjs on its own.
+  // Each therefore stays a standalone single-file bundle.
   ...(
     [
       ["boot", "src/boot.ts"],

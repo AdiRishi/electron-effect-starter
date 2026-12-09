@@ -16,12 +16,9 @@ const mainWindow = { webContents: { id: 1, mainFrame } } as unknown as Electron.
 
 const makeFakeIpcMain = () => {
   const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
-  const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
   const ipcMain: DesktopIpc.DesktopIpcMain = {
     removeHandler: (channel) => void invoke.delete(channel),
     handle: (channel, listener) => void invoke.set(channel, listener),
-    removeAllListeners: (channel) => void sync.delete(channel),
-    on: (channel, listener) => void sync.set(channel, listener),
   };
   const callInvoke = (channel: string, event: DesktopIpc.DesktopIpcInvokeEvent, raw: unknown) => {
     const listener = invoke.get(channel);
@@ -33,14 +30,7 @@ const makeFakeIpcMain = () => {
       ),
     );
   };
-  const callSync = (channel: string, event: DesktopIpc.DesktopIpcInvokeEvent) => {
-    const listener = sync.get(channel);
-    assert.isDefined(listener);
-    const syncEvent: DesktopIpc.DesktopIpcSyncEvent = { ...event, returnValue: "unset" };
-    listener(syncEvent);
-    return syncEvent.returnValue;
-  };
-  return { ipcMain, callInvoke, callSync, isHandled: (channel: string) => invoke.has(channel) };
+  return { ipcMain, callInvoke, isHandled: (channel: string) => invoke.has(channel) };
 };
 
 const layerMainWindow = Layer.mock(ElectronWindow.ElectronWindow, {
@@ -63,13 +53,6 @@ it.effect("answers only the main window's top frame", () =>
         handler: () => Effect.succeed("secret"),
       }),
     );
-    yield* ipc.handleSync(
-      DesktopIpc.makeSyncIpcMethod({
-        channel: "desktop:token-sync",
-        result: Schema.String,
-        handler: () => Effect.succeed("secret"),
-      }),
-    );
 
     const senders = {
       app: appSender,
@@ -79,15 +62,12 @@ it.effect("answers only the main window's top frame", () =>
     const results: Record<string, unknown> = {};
     for (const [name, sender] of Object.entries(senders)) {
       const invoked = yield* fake.callInvoke("desktop:token", sender, undefined);
-      results[name] = [
-        invoked.ok ? invoked.value : "rejected",
-        fake.callSync("desktop:token-sync", sender),
-      ];
+      results[name] = invoked.ok ? invoked.value : "rejected";
     }
     assert.deepStrictEqual(results, {
-      app: ["secret", "secret"],
-      appSubframe: ["rejected", undefined],
-      otherWebContents: ["rejected", undefined],
+      app: "secret",
+      appSubframe: "rejected",
+      otherWebContents: "rejected",
     });
   }).pipe(Effect.scoped),
 );
@@ -114,26 +94,6 @@ it.effect("rejects an invoke payload that does not match the method schema", () 
     assert.isFalse(rejected.ok);
     assert.isTrue(accepted.ok);
     assert.deepStrictEqual(received, ["dark"]);
-  }).pipe(Effect.scoped),
-);
-
-it.effect("returns undefined from a failing sync handler instead of throwing", () =>
-  Effect.gen(function* () {
-    const fake = makeFakeIpcMain();
-    const ipc = yield* DesktopIpc.DesktopIpc.pipe(
-      Effect.provide(DesktopIpc.layerTest(fake.ipcMain)),
-    );
-    yield* ipc.handleSync({
-      channel: "desktop:fails",
-      handler: () => Effect.fail("boom"),
-    });
-    yield* ipc.handleSync({
-      channel: "desktop:dies",
-      handler: () => Effect.die(new Error("boom")),
-    });
-
-    assert.isUndefined(fake.callSync("desktop:fails", appSender));
-    assert.isUndefined(fake.callSync("desktop:dies", appSender));
   }).pipe(Effect.scoped),
 );
 

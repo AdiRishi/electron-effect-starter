@@ -55,9 +55,7 @@ type WsRpcHandlers = {
 
 const unansweredHandlers: WsRpcHandlers = {
   "server.probe": () => Effect.never,
-  "server.getConfig": () => Effect.never,
   subscribeServerConfig: () => Stream.never,
-  subscribeServerLifecycle: () => Stream.never,
   subscribeAuthAccess: () => Stream.never,
   "notes.list": () => Effect.never,
   "notes.create": () => Effect.never,

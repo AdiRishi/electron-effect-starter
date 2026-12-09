@@ -2,7 +2,6 @@ import * as HostProcess from "@starter/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,19 +13,17 @@ import * as Schema from "effect/Schema";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as ServerConfig from "./config.ts";
-import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import { headlessServeOutput, resolveListeningOrigin } from "./startupAccess.ts";
 
-export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
-  "ServerRuntimeStartupError",
-  {
-    mode: ServerConfig.RuntimeMode,
-    host: Schema.NullOr(Schema.String),
-    port: Schema.Number,
-    cause: Schema.Defect(),
-  },
-) {
+export class ServerRuntimeStartupError extends Schema.TaggedError<
+  ServerRuntimeStartupError,
+  { readonly brand: unique symbol }
+>()("ServerRuntimeStartupError", {
+  mode: ServerConfig.RuntimeMode,
+  host: Schema.NullOr(Schema.String),
+  port: Schema.Number,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return "Server runtime startup failed before readiness.";
   }
@@ -100,8 +97,6 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
 
 const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: StartupOptions) {
   const config = yield* ServerConfig.ServerConfig;
-  const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
-  const { descriptor: environment } = yield* ServerEnvironment.ServerEnvironment;
   const serving = yield* Deferred.make<void>();
   const ready = yield* Deferred.make<void, ServerRuntimeStartupError>();
 
@@ -119,20 +114,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
 
   const startup = Effect.gen(function* () {
     yield* runStartupPhase("http.serve", Deferred.await(serving));
-    yield* runStartupPhase(
-      "welcome.publish",
-      lifecycleEvents.publish({ version: 1, type: "welcome", payload: { environment } }),
-    );
     yield* options?.activate ?? Effect.void;
     yield* Deferred.succeed(ready, undefined);
-    yield* runStartupPhase(
-      "ready.publish",
-      lifecycleEvents.publish({
-        version: 1,
-        type: "ready",
-        payload: { at: DateTime.formatIso(yield* DateTime.now), environment },
-      }),
-    );
     yield* flushCompileCache;
     yield* runStartupPhase("presentation", presentStartup).pipe(
       Effect.catchCause((cause) =>

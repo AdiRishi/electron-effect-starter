@@ -7,11 +7,13 @@ export class DesktopState extends Context.Service<
   DesktopState,
   {
     readonly quitting: Ref.Ref<boolean>;
+    readonly backendStarted: Ref.Ref<boolean>;
   }
 >()("@starter/desktop/app/DesktopState") {}
 
 const make = Effect.all({
   quitting: Ref.make(false),
+  backendStarted: Ref.make(false),
 });
 
 export const layer = Layer.effect(DesktopState, make);

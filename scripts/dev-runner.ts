@@ -56,69 +56,69 @@ export type PortAvailabilityCheck<R = never> = (
   role: PortRole,
 ) => Effect.Effect<boolean, NetService.NetListenError, R>;
 
-export class DevRunnerConfigurationError extends Schema.TaggedError<DevRunnerConfigurationError>()(
-  "DevRunnerConfigurationError",
-  {
-    configKeys: Schema.Array(Schema.String),
-    cause: Schema.Defect(),
-  },
-) {
+export class DevRunnerConfigurationError extends Schema.TaggedError<
+  DevRunnerConfigurationError,
+  { readonly brand: unique symbol }
+>()("DevRunnerConfigurationError", {
+  configKeys: Schema.Array(Schema.String),
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Failed to read dev-runner configuration: ${this.configKeys.join(", ")}.`;
   }
 }
 
-export class DevRunnerInvalidPortOffsetError extends Schema.TaggedError<DevRunnerInvalidPortOffsetError>()(
-  "DevRunnerInvalidPortOffsetError",
-  { portOffset: Schema.Number },
-) {
+export class DevRunnerInvalidPortOffsetError extends Schema.TaggedError<
+  DevRunnerInvalidPortOffsetError,
+  { readonly brand: unique symbol }
+>()("DevRunnerInvalidPortOffsetError", { portOffset: Schema.Number }) {
   override get message(): string {
     return `STARTER_PORT_OFFSET must be at least 0; received ${this.portOffset}.`;
   }
 }
 
-export class DevRunnerPortExhaustedError extends Schema.TaggedError<DevRunnerPortExhaustedError>()(
-  "DevRunnerPortExhaustedError",
-  {
-    startOffset: Schema.Number,
-    requireServerPort: Schema.Boolean,
-    requireWebPort: Schema.Boolean,
-  },
-) {
+export class DevRunnerPortExhaustedError extends Schema.TaggedError<
+  DevRunnerPortExhaustedError,
+  { readonly brand: unique symbol }
+>()("DevRunnerPortExhaustedError", {
+  startOffset: Schema.Number,
+  requireServerPort: Schema.Boolean,
+  requireWebPort: Schema.Boolean,
+}) {
   override get message(): string {
     return `No free dev ports from offset ${this.startOffset} up to port ${MAX_PORT}.`;
   }
 }
 
-export class DevRunnerHostNotProxiableError extends Schema.TaggedError<DevRunnerHostNotProxiableError>()(
-  "DevRunnerHostNotProxiableError",
-  { host: Schema.String },
-) {
+export class DevRunnerHostNotProxiableError extends Schema.TaggedError<
+  DevRunnerHostNotProxiableError,
+  { readonly brand: unique symbol }
+>()("DevRunnerHostNotProxiableError", { host: Schema.String }) {
   override get message(): string {
     return `--host ${this.host} cannot be combined with dev: Vite proxies the server over loopback, and a server bound only to ${this.host} leaves loopback unanswered. Use a wildcard (0.0.0.0 or ::) to serve that interface and loopback together.`;
   }
 }
 
-export class DevRunnerProcessError extends Schema.TaggedError<DevRunnerProcessError>()(
-  "DevRunnerProcessError",
-  {
-    operation: Schema.Literals(["spawn", "wait-for-exit"]),
-    mode: DevModeSchema,
-    cause: Schema.Defect(),
-  },
-) {
+export class DevRunnerProcessError extends Schema.TaggedError<
+  DevRunnerProcessError,
+  { readonly brand: unique symbol }
+>()("DevRunnerProcessError", {
+  operation: Schema.Literals(["spawn", "wait-for-exit"]),
+  mode: DevModeSchema,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Dev-runner could not ${this.operation} pnpm in mode "${this.mode}".`;
   }
 }
 
-export class DevRunnerProcessExitError extends Schema.TaggedError<DevRunnerProcessExitError>()(
-  "DevRunnerProcessExitError",
-  {
-    mode: DevModeSchema,
-    exitCode: Schema.Number,
-  },
-) {
+export class DevRunnerProcessExitError extends Schema.TaggedError<
+  DevRunnerProcessExitError,
+  { readonly brand: unique symbol }
+>()("DevRunnerProcessExitError", {
+  mode: DevModeSchema,
+  exitCode: Schema.Number,
+}) {
   override get message(): string {
     return `pnpm exited with code ${this.exitCode} in mode "${this.mode}".`;
   }

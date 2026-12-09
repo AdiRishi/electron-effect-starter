@@ -20,16 +20,16 @@ const ElectronWindowOperation = Schema.Literals([
   "destroy-window",
 ]);
 
-export class ElectronWindowOperationError extends Schema.TaggedError<ElectronWindowOperationError>()(
-  "ElectronWindowOperationError",
-  {
-    operation: ElectronWindowOperation,
-    platform: Schema.String,
-    windowId: Schema.NullOr(Schema.Number),
-    channel: Schema.NullOr(Schema.String),
-    cause: Schema.Defect(),
-  },
-) {
+export class ElectronWindowOperationError extends Schema.TaggedError<
+  ElectronWindowOperationError,
+  { readonly brand: unique symbol }
+>()("ElectronWindowOperationError", {
+  operation: ElectronWindowOperation,
+  platform: Schema.String,
+  windowId: Schema.NullOr(Schema.Number),
+  channel: Schema.NullOr(Schema.String),
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     const window = this.windowId === null ? "" : ` for window ${this.windowId}`;
     const channel = this.channel === null ? "" : ` on channel "${this.channel}"`;

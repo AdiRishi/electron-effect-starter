@@ -33,7 +33,6 @@ const makeNotesSession = Effect.fn("TestNotesSession.make")(function* () {
   const session: RpcSession.RpcSession = {
     client,
     initialConfig: Effect.succeed(SERVER_CONFIG),
-    subscribeServerConfig: () => Stream.never,
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),

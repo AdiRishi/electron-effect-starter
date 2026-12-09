@@ -1,4 +1,4 @@
-import { WS_METHODS, type WsRpcGroup } from "@starter/contracts";
+import type { WsRpcGroup } from "@starter/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -13,13 +13,14 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
 
-export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
-  "EnvironmentRpcUnavailableError",
-  { environmentId: Schema.String, message: Schema.String },
-) {}
+export class EnvironmentRpcUnavailableError extends Schema.TaggedError<
+  EnvironmentRpcUnavailableError,
+  { readonly brand: unique symbol }
+>()("EnvironmentRpcUnavailableError", { environmentId: Schema.String, message: Schema.String }) {}
 
 type WsRpcs = RpcGroup.Rpcs<typeof WsRpcGroup>;
 type StreamRpc<R> = R extends Rpc.Any
@@ -35,7 +36,7 @@ type StreamOf<Tag extends EnvironmentStreamRpcTag> = Extract<
   Stream.Stream<unknown, unknown, unknown>
 >;
 
-export type EnvironmentRpcTag = Rpc.Tag<WsRpcs>;
+type EnvironmentRpcTag = Rpc.Tag<WsRpcs>;
 export type EnvironmentStreamRpcTag = Rpc.Tag<StreamRpc<WsRpcs>>;
 export type EnvironmentUnaryRpcTag = Exclude<EnvironmentRpcTag, EnvironmentStreamRpcTag>;
 export type EnvironmentRpcInput<Tag extends EnvironmentRpcTag> = Parameters<RpcMethod<Tag>>[0];
@@ -50,24 +51,25 @@ export type EnvironmentRpcStreamFailure<Tag extends EnvironmentStreamRpcTag> = S
   StreamOf<Tag>
 >;
 
-export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
-
-/** The socket dropped before the reply arrived, so the server may or may not have applied it. */
-export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
-  // Closing the session interrupts the request, which can beat the protocol error.
-  Cause.hasInterruptsOnly(cause) ||
-  cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
+const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 
 const MAX_STREAM_RETRY_DELAY_MS = 30_000;
 const STREAM_FAILURE_RETRY_DELAY = Duration.seconds(1);
 
-export const subscriptionRetryDelay = (base: Duration.Input, retries: number) =>
+const subscriptionRetryDelay = (base: Duration.Input, retries: number) =>
   Duration.millis(
     Math.min(
       Duration.toMillis(Duration.fromInputUnsafe(base)) * 2 ** retries,
       MAX_STREAM_RETRY_DELAY_MS,
     ),
   );
+
+export interface EnvironmentRpcSubscribeOptions<Failure> {
+  /** Receives a failure the server sent. Without it, the failure is logged. */
+  readonly onExpectedFailure?: (cause: Cause.Cause<Failure>) => Effect.Effect<void>;
+  /** Receives a defect other than an unreadable chunk. Without it, the defect is logged. */
+  readonly onDefect?: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
+}
 
 export class EnvironmentRpcClient extends Context.Service<
   EnvironmentRpcClient,
@@ -90,14 +92,16 @@ export class EnvironmentRpcClient extends Context.Service<
       input: EnvironmentRpcInput<Tag>,
     ) => Effect.Effect<EnvironmentRpcSuccess<Tag>, EnvironmentRpcFailure<Tag>>;
     /**
-     * Follows every session the supervisor publishes. A transport failure or
-     * an unreadable chunk on a live session resubscribes after an exponential
-     * delay; a replaced session resubscribes at once.
+     * Follows every session the supervisor publishes, so it never ends or fails.
+     * A transport failure or an unreadable chunk on a live session resubscribes
+     * after an exponential delay, and a replaced session resubscribes at once.
+     * Any other failure or defect stops the stream until the next session.
      */
     readonly subscribe: <Tag extends EnvironmentStreamRpcTag>(
       tag: Tag,
       input: EnvironmentRpcInput<Tag>,
-    ) => Stream.Stream<EnvironmentRpcStreamValue<Tag>, EnvironmentRpcStreamFailure<Tag>>;
+      options?: EnvironmentRpcSubscribeOptions<EnvironmentRpcStreamFailure<Tag>>,
+    ) => Stream.Stream<EnvironmentRpcStreamValue<Tag>>;
   }
 >()("@starter/client-runtime/rpc/client/EnvironmentRpcClient") {}
 
@@ -141,27 +145,30 @@ const make = Effect.gen(function* () {
   const subscribe = <Tag extends EnvironmentStreamRpcTag>(
     tag: Tag,
     input: EnvironmentRpcInput<Tag>,
-  ): Stream.Stream<EnvironmentRpcStreamValue<Tag>, EnvironmentRpcStreamFailure<Tag>> =>
-    SubscriptionRef.changes(supervisor.session).pipe(
+    options?: EnvironmentRpcSubscribeOptions<EnvironmentRpcStreamFailure<Tag>>,
+  ): Stream.Stream<EnvironmentRpcStreamValue<Tag>> => {
+    // A cause can hold the socket URL and its `wsTicket`, so only redacted attributes are logged.
+    const logCause = (
+      log: typeof Effect.logWarning,
+      message: string,
+      cause: Cause.Cause<unknown>,
+    ) =>
+      log(message, {
+        method: tag,
+        environmentId,
+        ...safeErrorLogAttributes(Cause.squash(cause)),
+      });
+    return SubscriptionRef.changes(supervisor.session).pipe(
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
           onSome: (session) => {
-            // The server config stream replays the session's own snapshot
-            // instead of opening a second subscription.
-            const method: unknown =
-              tag === WS_METHODS.subscribeServerConfig
-                ? session.subscribeServerConfig
-                : session.client[tag];
-            const open = method as (
+            const open = session.client[tag] as (
               input: EnvironmentRpcInput<Tag>,
             ) => Stream.Stream<EnvironmentRpcStreamValue<Tag>, EnvironmentRpcStreamFailure<Tag>>;
             // Not reset by a first value: a stream can emit before every chunk failure.
             let retries = 0;
-            const subscribeToSession = (): Stream.Stream<
-              EnvironmentRpcStreamValue<Tag>,
-              EnvironmentRpcStreamFailure<Tag>
-            > =>
+            const subscribeToSession = (): Stream.Stream<EnvironmentRpcStreamValue<Tag>> =>
               Stream.suspend(() => open(input)).pipe(
                 Stream.catchCause((cause) => {
                   const isTransportFailure =
@@ -181,11 +188,11 @@ const make = Effect.gen(function* () {
                   // the supervisor, which interrupts this retry through switchMap.
                   if (isTransportFailure || isChunkDecodeDefect) {
                     return Stream.fromEffect(
-                      Effect.logWarning("Durable RPC subscription ended; resubscribing.", {
-                        method: tag,
-                        environmentId,
-                        cause: Cause.pretty(cause),
-                      }).pipe(
+                      logCause(
+                        Effect.logWarning,
+                        "Durable RPC subscription ended; resubscribing.",
+                        cause,
+                      ).pipe(
                         Effect.andThen(
                           Effect.sleep(
                             subscriptionRetryDelay(STREAM_FAILURE_RETRY_DELAY, retries++),
@@ -195,9 +202,24 @@ const make = Effect.gen(function* () {
                     ).pipe(Stream.drain, Stream.concat(subscribeToSession()));
                   }
                   // Closing a session fails its open streams with an interrupt.
-                  // Wait for the next session rather than end for good.
                   if (Cause.hasInterruptsOnly(cause)) return Stream.empty;
-                  return Stream.failCause(cause);
+                  // Failing would end the subscription for good, and a mounted
+                  // screen would never sync again. It waits for the next session.
+                  const report =
+                    cause.reasons.length > 0 && cause.reasons.every(Cause.isFailReason)
+                      ? (options?.onExpectedFailure?.(cause) ??
+                        logCause(
+                          Effect.logError,
+                          "Durable RPC subscription failed; waiting for the next session.",
+                          cause,
+                        ))
+                      : (options?.onDefect?.(cause) ??
+                        logCause(
+                          Effect.logError,
+                          "Durable RPC subscription died; waiting for the next session.",
+                          cause,
+                        ));
+                  return Stream.fromEffect(report).pipe(Stream.drain);
                 }),
               );
             return subscribeToSession();
@@ -206,6 +228,7 @@ const make = Effect.gen(function* () {
       ),
       Stream.withSpan("EnvironmentRpc.subscribe", { attributes: { "rpc.method": tag } }),
     );
+  };
 
   return EnvironmentRpcClient.of({ request, requestInSession, subscribe });
 });

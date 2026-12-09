@@ -23,30 +23,65 @@ function readSwitch(switchName: string): string | null {
   return value.length > 0 ? value : null;
 }
 
-const configureLinux = (input: {
+const systemDataDirectories = (env: NodeJS.ProcessEnv): ReadonlyArray<string> =>
+  (env.XDG_DATA_DIRS?.trim() || "/usr/local/share:/usr/share")
+    .split(":")
+    .filter((directory) => directory.length > 0);
+
+// The XDG portal identifies the app through a desktop entry that must name a live executable.
+// Installed packages ship that entry; an AppImage has none, so it writes a hidden one.
+const installAppImageDesktopEntry = (input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
-  readonly executablePath: string;
+  readonly desktopEntryName: string;
 }) => {
-  const isDevelopment = (input.env.VITE_DEV_SERVER_URL ?? "").trim().length > 0;
-  const desktopEntryName = resolveLinuxDesktopEntryName(isDevelopment);
-  // The XDG portal identifies the app through a desktop entry that must name a live executable.
+  const appImagePath = input.env.APPIMAGE?.trim();
+  if (!Electron.app.isPackaged || !appImagePath || !NodeFS.existsSync(appImagePath)) return;
+  // A user-level entry with an installed package's id would hide that package from launchers.
+  const installedElsewhere = systemDataDirectories(input.env).some((directory) =>
+    NodeFS.existsSync(NodePath.posix.join(directory, "applications", input.desktopEntryName)),
+  );
+  if (installedElsewhere) return;
   try {
     const dataHome =
       input.env.XDG_DATA_HOME?.trim() ||
       NodePath.posix.join(input.homeDirectory, ".local", "share");
+    // The AppImage mounts at a new path on every launch, so the icon is copied out of it.
+    const bundledIconPath = NodePath.join(
+      NodePath.dirname(Electron.app.getAppPath()),
+      "resources",
+      "icon.png",
+    );
+    const iconsDir = NodePath.posix.join(dataHome, "icons");
+    const iconPath = NodePath.posix.join(
+      iconsDir,
+      `${NodePath.posix.basename(input.desktopEntryName, ".desktop")}.png`,
+    );
     const applicationsDir = NodePath.posix.join(dataHome, "applications");
+    NodeFS.mkdirSync(iconsDir, { recursive: true });
+    NodeFS.copyFileSync(bundledIconPath, iconPath);
     NodeFS.mkdirSync(applicationsDir, { recursive: true });
     NodeFS.writeFileSync(
-      NodePath.posix.join(applicationsDir, desktopEntryName),
+      NodePath.posix.join(applicationsDir, input.desktopEntryName),
       renderDesktopEntry({
-        displayName: resolveDisplayName(isDevelopment),
-        execTarget: input.env.APPIMAGE?.trim() || input.executablePath,
-        scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
+        displayName: resolveDisplayName(false),
+        execTarget: appImagePath,
+        iconPath,
       }),
       "utf8",
     );
   } catch {}
+};
+
+const configureLinux = (input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDirectory: string;
+}) => {
+  const isDevelopment = (input.env.VITE_DEV_SERVER_URL ?? "").trim().length > 0;
+  const desktopEntryName = resolveLinuxDesktopEntryName(isDevelopment);
+  if (!isDevelopment) {
+    installAppImageDesktopEntry({ ...input, desktopEntryName });
+  }
   // Chromium caches the portal identity; it must be set before any asynchronous initialization.
   Electron.app.setDesktopName(desktopEntryName);
 
@@ -78,8 +113,7 @@ const make = Effect.gen(function* () {
   if (platform !== "linux") return;
   const env = yield* HostProcess.Environment;
   const homeDirectory = yield* HostProcess.HomeDirectory;
-  const executablePath = yield* HostProcess.ExecutablePath;
-  yield* Effect.sync(() => configureLinux({ env, homeDirectory, executablePath }));
+  yield* Effect.sync(() => configureLinux({ env, homeDirectory }));
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 
 // Scheme privileges and switches must be in place before later layers can observe readiness.

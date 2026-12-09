@@ -11,14 +11,14 @@ export interface ElectronMenuPopupInput {
   readonly frame?: Electron.WebFrameMain;
 }
 
-export class ElectronMenuOperationError extends Schema.TaggedError<ElectronMenuOperationError>()(
-  "ElectronMenuOperationError",
-  {
-    operation: Schema.Literals(["set-application-menu", "popup-template"]),
-    itemCount: Schema.Number,
-    cause: Schema.Defect(),
-  },
-) {
+class ElectronMenuOperationError extends Schema.TaggedError<
+  ElectronMenuOperationError,
+  { readonly brand: unique symbol }
+>()("ElectronMenuOperationError", {
+  operation: Schema.Literals(["set-application-menu", "popup-template"]),
+  itemCount: Schema.Number,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Electron menu operation ${this.operation} failed with ${this.itemCount} items.`;
   }

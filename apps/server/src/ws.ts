@@ -6,9 +6,7 @@ import {
   WS_PATH,
   WsRpcGroup,
   type AuthSessionId,
-  type ServerConfig as ServerConfigPayload,
   type ServerConfigStreamEvent,
-  type ServerLifecycleStreamEvent,
 } from "@starter/contracts";
 import {
   parseSocketAckWindow,
@@ -18,6 +16,7 @@ import {
 } from "@starter/shared/socketFrameParts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as ErrorReporter from "effect/ErrorReporter";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
@@ -26,27 +25,28 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { failEnvironmentAuthInvalid } from "./auth/http.ts";
+import { dieInternal, failEnvironmentAuthInvalid } from "./auth/http.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
+import * as DefectReporter from "./defectReporter.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as NotesService from "./notes/NotesService.ts";
 import { withOutputWindow } from "./outputWindow.ts";
 import type { PersistenceError } from "./persistence/Errors.ts";
 import { requestUrl } from "./requestUrl.ts";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
-import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import packageJson from "../package.json" with { type: "json" };
 
 /** Optional on the upgrade URL; a client that sends it learns about a mismatch before any RPC. */
-export const PROTOCOL_VERSION_QUERY_PARAM = "protocolVersion";
+const PROTOCOL_VERSION_QUERY_PARAM = "protocolVersion";
 
 // Default socket-level Defect frames end every pending client request.
-export const WS_RPC_SERVER_OPTIONS = {
+const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
   disableFatalDefects: true,
 } as const;
@@ -56,52 +56,58 @@ const hasCompatibleProtocol = (url: URL) => {
   return presented === null || presented === String(STARTER_PROTOCOL_VERSION);
 };
 
-// The RPC contract has no internal error type; a storage failure ends the call as a defect.
-const persistenceDefects = {
-  PersistenceSqlError: (error: PersistenceError) => Effect.die(error),
-  PersistenceDecodeError: (error: PersistenceError) => Effect.die(error),
+/** Ends an RPC call whose storage failed; the failure itself is logged, not sent. */
+class RpcInternalError extends Schema.TaggedError<
+  RpcInternalError,
+  { readonly brand: unique symbol }
+>()("RpcInternalError", {}) {
+  override readonly [ErrorReporter.ignore] = true;
+
+  override get message(): string {
+    return "The server could not complete this request.";
+  }
+}
+
+// The RPC contract has no internal error type, and a defect's message and cause reach the client,
+// so the SQLite condition stays in the server log.
+const dieWithoutStorageDetail = (error: PersistenceError) =>
+  Effect.logError("An RPC storage operation failed.", { cause: error }).pipe(
+    Effect.andThen(Effect.die(new RpcInternalError())),
+  );
+
+const storageDefects = {
+  PersistenceSqlError: dieWithoutStorageDetail,
+  PersistenceDecodeError: dieWithoutStorageDetail,
+};
+
+const streamStorageDefects = {
+  PersistenceSqlError: (error: PersistenceError) =>
+    Stream.fromEffect(dieWithoutStorageDetail(error)),
+  PersistenceDecodeError: (error: PersistenceError) =>
+    Stream.fromEffect(dieWithoutStorageDetail(error)),
 };
 
 const makeHandlers = (input: {
   readonly sessionId: AuthSessionId;
-  readonly config: ServerConfigPayload;
+  readonly configEvent: ServerConfigStreamEvent;
   readonly notes: NotesService.NotesServiceShape;
-  readonly lifecycle: ServerLifecycleEvents.ServerLifecycleEvents["Service"];
   readonly auth: EnvironmentAuth.EnvironmentAuthShape;
 }) =>
   WsRpcGroup.toLayer({
     [WS_METHODS.serverProbe]: () =>
       Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
-    [WS_METHODS.serverGetConfig]: () => Effect.succeed(input.config),
-    // The configuration is fixed for the life of the process, so no update ever follows.
     [WS_METHODS.subscribeServerConfig]: () =>
-      rpcInitialItems<ServerConfigStreamEvent>([
-        { version: 1, type: "snapshot", config: input.config },
-      ]).pipe(Stream.concat(Stream.never)),
-    [WS_METHODS.subscribeServerLifecycle]: () =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* input.lifecycle.subscribe;
-          const snapshot = yield* input.lifecycle.snapshot;
-          const replay = [...snapshot.events].sort((left, right) => left.sequence - right.sequence);
-          return rpcInitialItems<ServerLifecycleStreamEvent>(replay).pipe(
-            Stream.concat(
-              Stream.fromSubscription(subscription).pipe(
-                Stream.filter((event) => event.sequence > snapshot.sequence),
-              ),
-            ),
-          );
-        }),
-      ),
+      rpcInitialItems([input.configEvent]).pipe(Stream.concat(Stream.never)),
     [WS_METHODS.subscribeAuthAccess]: () => input.auth.streamAccess(input.sessionId),
-    [WS_METHODS.notesList]: () => input.notes.list.pipe(Effect.catchTags(persistenceDefects)),
+    [WS_METHODS.notesList]: () => input.notes.list.pipe(Effect.catchTags(storageDefects)),
     [WS_METHODS.notesCreate]: (payload) =>
-      input.notes.create(payload).pipe(Effect.catchTags(persistenceDefects)),
+      input.notes.create(payload).pipe(Effect.catchTags(storageDefects)),
     [WS_METHODS.notesUpdate]: (payload) =>
-      input.notes.update(payload).pipe(Effect.catchTags(persistenceDefects)),
+      input.notes.update(payload).pipe(Effect.catchTags(storageDefects)),
     [WS_METHODS.notesDelete]: ({ id }) =>
-      input.notes.delete(id).pipe(Effect.catchTags(persistenceDefects)),
-    [WS_METHODS.notesSubscribe]: () => input.notes.subscribe.pipe(Stream.orDie),
+      input.notes.delete(id).pipe(Effect.catchTags(storageDefects)),
+    [WS_METHODS.notesSubscribe]: () =>
+      input.notes.subscribe.pipe(Stream.catchTags(streamStorageDefects)),
   });
 
 export const layer = Layer.unwrap(
@@ -109,13 +115,16 @@ export const layer = Layer.unwrap(
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
     const notes = yield* NotesService.NotesService;
-    const lifecycle = yield* ServerLifecycleEvents.ServerLifecycleEvents;
     const { descriptor } = yield* ServerEnvironment.ServerEnvironment;
-    const config: ServerConfigPayload = {
-      environment: descriptor,
-      auth: auth.descriptor,
-      version: packageJson.version,
-      startedAt: DateTime.formatIso(yield* DateTime.now),
+    const configEvent: ServerConfigStreamEvent = {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: descriptor,
+        auth: auth.descriptor,
+        version: packageJson.version,
+        startedAt: DateTime.formatIso(yield* DateTime.now),
+      },
     };
 
     return HttpRouter.add(
@@ -137,7 +146,7 @@ export const layer = Layer.unwrap(
         const session = yield* auth.authenticateWebSocketUpgrade(request).pipe(
           Effect.catchTags({
             EnvironmentAuthCredentialError: (error) => failEnvironmentAuthInvalid(error.reason),
-            EnvironmentAuthInternalError: Effect.die,
+            EnvironmentAuthInternalError: dieInternal,
           }),
         );
         // The desktop connects to its own backend; compression only costs CPU on loopback.
@@ -159,8 +168,10 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            makeHandlers({ sessionId: session.sessionId, config, notes, lifecycle, auth }).pipe(
+            makeHandlers({ sessionId: session.sessionId, configEvent, notes, auth }).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
+              // Handler-context reporters see only request defects, not server-wide defects.
+              Layer.provide(DefectReporter.layer),
             ),
           ),
         );
@@ -189,7 +200,7 @@ export const layer = Layer.unwrap(
                 .awaitInvalidation(session.sessionId)
                 .pipe(
                   Effect.as(HttpServerResponse.empty()),
-                  Effect.catchTags({ SessionStoreError: Effect.die }),
+                  Effect.catchTags({ SessionStoreError: dieInternal }),
                 ),
             ),
           () => sessions.markDisconnected(session.sessionId),

@@ -5,11 +5,8 @@ packages:
   - scripts
 
 allowBuilds:
-  bufferutil: false
   electron: false
   electron-winstaller: false
-  esbuild: true
-  utf-8-validate: false
 
 catalog:
   "@effect/atom-react": 4.2.1
@@ -36,6 +33,7 @@ catalog:
   electron: 45.6.1
   electron-builder: 26.16.1
   electron-updater: 6.8.9
+  knip: 6.53.0
   lightningcss: 1.33.0
   lucide-react: 1.89.0
   oxfmt: 0.82.0
@@ -62,7 +60,6 @@ overrides:
   "@tailwindcss/vite": "catalog:"
   "@types/node": "catalog:"
   "@types/ws@^8": "catalog:"
-  app-builder-lib: 26.16.1
   dbus-next: 0.10.2
   "dbus-next>usocket": "-"
   effect: "catalog:"
@@ -74,7 +71,6 @@ overrides:
   "ws@^8": "catalog:"
 
 patchedDependencies:
-  app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
 
@@ -82,11 +78,9 @@ strictPeerDependencies: true
 
 peerDependencyRules:
   allowAny:
-    - typescript
     - vite
   allowedVersions:
     vite: "*"
-    vitest: "*"
 
 permissions:
   "@tanstack/react-router":

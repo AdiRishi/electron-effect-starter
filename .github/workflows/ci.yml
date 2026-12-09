@@ -24,12 +24,12 @@ jobs:
 
       # Reads the pnpm version from packageManager in package.json.
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install dependencies
@@ -44,6 +44,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Knip
+        run: pnpm knip
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -52,6 +55,10 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      # The router plugin rewrites this file during the build. A diff means the committed copy is stale.
+      - name: Check generated route tree
+        run: git diff --exit-code apps/web/src/routeTree.gen.ts
 
       - name: Release smoke
         run: pnpm release:smoke

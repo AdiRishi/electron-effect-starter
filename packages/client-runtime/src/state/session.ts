@@ -1,7 +1,8 @@
-import type {
-  AuthBootstrapInput,
-  AuthCreatePairingLinkInput,
-  AuthSessionId,
+import {
+  AUTH_HTTP_PATHS,
+  type AuthBootstrapInput,
+  type AuthCreatePairingLinkInput,
+  type AuthSessionId,
 } from "@starter/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,7 +30,7 @@ export const fetchAuthSessionState = Effect.fn("AuthSession.fetchState")(functio
   const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
   const token = yield* currentBearerToken;
   return yield* executeEnvironmentHttpRequest(
-    environmentEndpointUrl(httpBaseUrl, "/api/auth/session"),
+    environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.session),
     DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
     client.auth.session({ headers: bearerHeaders(token) }),
   ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));
@@ -40,7 +41,7 @@ export const bootstrapAuthSession = Effect.fn("AuthSession.bootstrap")(
   function* (httpBaseUrl: string, input: AuthBootstrapInput) {
     const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
     return yield* executeEnvironmentHttpRequest(
-      environmentEndpointUrl(httpBaseUrl, "/api/auth/bootstrap"),
+      environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.bootstrap),
       DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
       client.auth.bootstrap({ payload: input }),
     );
@@ -55,7 +56,7 @@ export const logoutAuthSession = Effect.fn("AuthSession.logout")(function* (http
   const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
   const token = yield* currentBearerToken;
   return yield* executeEnvironmentHttpRequest(
-    environmentEndpointUrl(httpBaseUrl, "/api/auth/logout"),
+    environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.logout),
     DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
     client.auth.logout({ headers: bearerHeaders(token) }),
   ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));
@@ -69,7 +70,7 @@ export const createPairingLink = Effect.fn("AuthSession.createPairingLink")(func
   const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
   const token = yield* currentBearerToken;
   return yield* executeEnvironmentHttpRequest(
-    environmentEndpointUrl(httpBaseUrl, "/api/auth/pairing-links"),
+    environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.pairingLinks),
     DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
     client.auth.createPairingLink({ headers: bearerHeaders(token), payload: input }),
   ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));
@@ -83,7 +84,7 @@ export const revokeAuthSession = Effect.fn("AuthSession.revokeSession")(function
   const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
   const token = yield* currentBearerToken;
   return yield* executeEnvironmentHttpRequest(
-    environmentEndpointUrl(httpBaseUrl, "/api/auth/sessions/revoke"),
+    environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.revokeSession),
     DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
     client.auth.revokeSession({ headers: bearerHeaders(token), payload: { sessionId } }),
   ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));

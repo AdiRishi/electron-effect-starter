@@ -1,4 +1,9 @@
-import { STARTER_PROTOCOL_VERSION, WS_PATH, WS_TICKET_QUERY_PARAM } from "@starter/contracts";
+import {
+  AUTH_HTTP_PATHS,
+  STARTER_PROTOCOL_VERSION,
+  WS_PATH,
+  WS_TICKET_QUERY_PARAM,
+} from "@starter/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,8 +32,6 @@ import {
   type PrimaryConnectionTarget,
 } from "./model.ts";
 
-const WS_TICKET_PATH = "/api/auth/ws-ticket";
-
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
   {
@@ -38,7 +41,7 @@ export class ConnectionResolver extends Context.Service<
   }
 >()("@starter/client-runtime/connection/resolver/ConnectionResolver") {}
 
-export function mapEnvironmentHttpError(
+function mapEnvironmentHttpError(
   label: string,
   error: EnvironmentHttpRequestError,
 ): ConnectionAttemptError {
@@ -119,7 +122,7 @@ const make = Effect.gen(function* () {
   ) {
     const client = yield* makeEnvironmentHttpClient(target.httpBaseUrl);
     return yield* executeEnvironmentHttpRequest(
-      environmentEndpointUrl(target.httpBaseUrl, WS_TICKET_PATH),
+      environmentEndpointUrl(target.httpBaseUrl, AUTH_HTTP_PATHS.wsTicket),
       DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
       client.auth.wsTicket({ headers: bearerHeaders(bearerToken) }),
     ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(bearerToken)));

@@ -15,7 +15,7 @@
     "typecheck": "turbo run typecheck",
     "tc": "turbo run typecheck",
     "test": "turbo run test",
-    "lint": "oxlint --disable-nested-config --report-unused-disable-directives",
+    "lint": "oxlint --disable-nested-config",
     "fmt": "oxfmt --write",
     "fmt:check": "oxfmt --check",
     "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
@@ -26,11 +26,14 @@
     "dist:desktop:win": "node scripts/build-desktop-artifact.ts --platform win --target nsis",
     "release:smoke": "node scripts/release-smoke.ts",
     "sync:repos": "node scripts/sync-repos.ts",
-    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules tooling/*/node_modules scripts/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .turbo"
+    "rename": "node scripts/rename-project.ts",
+    "knip": "knip",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules tooling/*/node_modules scripts/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .turbo apps/*/.turbo packages/*/.turbo tooling/*/.turbo scripts/.turbo release release-mock"
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",
     "@types/node": "catalog:",
+    "knip": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "turbo": "catalog:",

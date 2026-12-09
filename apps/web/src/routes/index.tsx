@@ -1,18 +1,19 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { NoteId } from "@starter/contracts";
 import { createFileRoute } from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { requireClient } from "../auth/guards.ts";
 import { NotesWorkspace } from "../components/NotesWorkspace.tsx";
-import { errorMessage } from "../errorMessage.ts";
 
-const NotesSearch = Schema.Struct({ note: Schema.optionalKey(NoteId) });
+const decodeNoteId = Schema.decodeUnknownOption(NoteId);
 
 export const Route = createFileRoute("/")({
-  validateSearch: Schema.toStandardSchemaV1(NotesSearch),
+  // A malformed `note`, such as a blank one from a hand-edited URL, selects nothing.
+  validateSearch: (search): { readonly note?: NoteId } =>
+    Option.match(decodeNoteId(search.note), { onNone: () => ({}), onSome: (note) => ({ note }) }),
   beforeLoad: ({ context }) => requireClient(context.session),
   component: NotesRoute,
 });
@@ -25,14 +26,6 @@ function NotesRoute() {
   const createNote = useAtomSet(client.notes.createNote, { mode: "promise" });
   const updateNote = useAtomSet(client.notes.updateNote, { mode: "promise" });
   const deleteNote = useAtomSet(client.notes.deleteNote, { mode: "promise" });
-
-  if (AsyncResult.isFailure(notesResult)) {
-    return (
-      <p role="alert" className="m-0 p-6 text-destructive">
-        Notes could not load. {errorMessage(Cause.squash(notesResult.cause))}
-      </p>
-    );
-  }
 
   return (
     <NotesWorkspace

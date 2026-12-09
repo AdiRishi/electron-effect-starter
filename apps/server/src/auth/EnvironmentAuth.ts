@@ -2,12 +2,12 @@ import {
   ALL_AUTH_SCOPES,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
-  type AuthClientSession,
   type AuthScopes,
   type AuthSessionId,
   type AuthSessionMethod,
   type AuthSessionStatus,
   type ServerAuthDescriptor,
+  WS_TICKET_QUERY_PARAM,
 } from "@starter/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -26,35 +26,35 @@ import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 
-export class EnvironmentAuthCredentialError extends Schema.TaggedError<EnvironmentAuthCredentialError>()(
-  "EnvironmentAuthCredentialError",
-  { reason: Schema.Literals(["missing_credential", "invalid_credential"]) },
-) {
+class EnvironmentAuthCredentialError extends Schema.TaggedError<
+  EnvironmentAuthCredentialError,
+  { readonly brand: unique symbol }
+>()("EnvironmentAuthCredentialError", {
+  reason: Schema.Literals(["missing_credential", "invalid_credential"]),
+}) {
   override get message(): string {
     return `The request has no usable credential (${this.reason}).`;
   }
 }
 
-export class EnvironmentAuthInternalError extends Schema.TaggedError<EnvironmentAuthInternalError>()(
-  "EnvironmentAuthInternalError",
-  { operation: Schema.String, cause: Schema.Defect() },
-) {
+export class EnvironmentAuthInternalError extends Schema.TaggedError<
+  EnvironmentAuthInternalError,
+  { readonly brand: unique symbol }
+>()("EnvironmentAuthInternalError", { operation: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
     return `Authentication failed to ${this.operation}.`;
   }
 }
 
 /** The requested scopes exceed what the caller holds. */
-export class EnvironmentAuthScopeError extends Schema.TaggedError<EnvironmentAuthScopeError>()(
-  "EnvironmentAuthScopeError",
-  { requiredScope: Schema.Literals(ALL_AUTH_SCOPES) },
-) {
+class EnvironmentAuthScopeError extends Schema.TaggedError<
+  EnvironmentAuthScopeError,
+  { readonly brand: unique symbol }
+>()("EnvironmentAuthScopeError", { requiredScope: Schema.Literals(ALL_AUTH_SCOPES) }) {
   override get message(): string {
     return `This operation needs the ${this.requiredScope} scope.`;
   }
 }
-
-export type AuthenticatedSession = SessionStore.VerifiedSession;
 
 /** Clients that only read and write app data; owners also manage access. */
 export const DEFAULT_CLIENT_SCOPES: AuthScopes = ["app:read", "app:write"];
@@ -68,7 +68,7 @@ export interface EnvironmentAuthShape {
   readonly authenticateRequest: (
     request: HttpServerRequest.HttpServerRequest,
   ) => Effect.Effect<
-    AuthenticatedSession,
+    SessionStore.VerifiedSession,
     EnvironmentAuthCredentialError | EnvironmentAuthInternalError
   >;
   readonly getSessionState: (
@@ -88,11 +88,11 @@ export interface EnvironmentAuthShape {
     { readonly ticket: string; readonly expiresAt: SessionStore.IssuedSession["expiresAt"] },
     EnvironmentAuthInternalError
   >;
-  /** Accepts a `wsTicket` query parameter, or the request's own cookie or bearer credential. */
+  /** Accepts a WebSocket ticket query parameter, or the request's own cookie or bearer credential. */
   readonly authenticateWebSocketUpgrade: (
     request: HttpServerRequest.HttpServerRequest,
   ) => Effect.Effect<
-    AuthenticatedSession,
+    SessionStore.VerifiedSession,
     EnvironmentAuthCredentialError | EnvironmentAuthInternalError
   >;
   readonly createPairingLink: (input: {
@@ -107,9 +107,6 @@ export interface EnvironmentAuthShape {
   readonly issueStartupPairingUrl: (
     baseUrl: string,
   ) => Effect.Effect<string, EnvironmentAuthInternalError>;
-  readonly listClientSessions: (
-    currentSessionId: AuthSessionId,
-  ) => Effect.Effect<ReadonlyArray<AuthClientSession>, EnvironmentAuthInternalError>;
   readonly revokeSession: (
     sessionId: AuthSessionId,
   ) => Effect.Effect<boolean, EnvironmentAuthInternalError>;
@@ -122,14 +119,14 @@ export class EnvironmentAuth extends Context.Service<EnvironmentAuth, Environmen
   "@starter/server/auth/EnvironmentAuth",
 ) {}
 
-export const parseBearerToken = (request: HttpServerRequest.HttpServerRequest) => {
+const parseBearerToken = (request: HttpServerRequest.HttpServerRequest) => {
   const header = request.headers["authorization"];
   if (header === undefined || !BEARER_PREFIX.test(header)) return undefined;
   const token = header.replace(BEARER_PREFIX, "").trim();
   return token.length > 0 ? token : undefined;
 };
 
-export const selectRequestCredential = (
+const selectRequestCredential = (
   request: HttpServerRequest.HttpServerRequest,
   cookieName: string,
 ) => {
@@ -149,7 +146,7 @@ const firstHeaderValue = (value: string | undefined): string | undefined => {
  * Cookies span ports, so a cookie credential is only accepted from this server's own origin or a
  * trusted app origin. A missing Origin allows same-origin reads and non-browser clients.
  */
-export const isBrowserOriginAllowed = (
+const isBrowserOriginAllowed = (
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
 ): boolean => {
@@ -230,8 +227,29 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** A browser that pairs again presents its old cookie; that session ends when the new one starts. */
+  const sessionReplacedBy = Effect.fnUntraced(function* (
+    request: HttpServerRequest.HttpServerRequest,
+  ) {
+    const token = request.cookies[descriptor.sessionCookieName];
+    if (!token || !isBrowserOriginAllowed(request, trustedBrowserOrigins)) return undefined;
+    return yield* sessions.verify(token).pipe(
+      Effect.map((session) =>
+        session.method === "browser-session-cookie" ? session.sessionId : undefined,
+      ),
+      Effect.catchTags({
+        SessionCredentialInvalidError: () => Effect.undefined,
+        SessionStoreError: (cause) => Effect.fail(internalError("verify a session")(cause)),
+      }),
+    );
+  });
+
   const exchangeBootstrapCredential = Effect.fn("EnvironmentAuth.exchangeBootstrapCredential")(
     function* (input: Parameters<EnvironmentAuthShape["exchangeBootstrapCredential"]>[0]) {
+      const replaceSessionId =
+        input.sessionMethod === "browser-session-cookie"
+          ? yield* sessionReplacedBy(input.request)
+          : undefined;
       const grant = yield* grants.consume(input.credential).pipe(
         Effect.catchTags({
           BootstrapCredentialInvalidError: (error) =>
@@ -255,6 +273,7 @@ const make = Effect.gen(function* () {
           method: input.sessionMethod,
           scopes: grant.scopes,
           client: grant.label === undefined ? client : { ...client, label: grant.label },
+          ...(replaceSessionId === undefined ? {} : { replaceSessionId }),
         })
         .pipe(Effect.mapError(internalError("issue a session")));
     },
@@ -271,7 +290,7 @@ const make = Effect.gen(function* () {
   const authenticateWebSocketUpgrade = Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(
     function* (request: HttpServerRequest.HttpServerRequest) {
       const ticket = Option.flatMapNullishOr(requestUrl(request), (url) =>
-        url.searchParams.get("wsTicket"),
+        url.searchParams.get(WS_TICKET_QUERY_PARAM),
       ).pipe(Option.filter((value) => value.trim().length > 0));
       if (Option.isNone(ticket)) return yield* authenticateRequest(request);
       return yield* sessions.verifyWebSocketTicket(ticket.value, "rpc").pipe(
@@ -315,17 +334,10 @@ const make = Effect.gen(function* () {
         role: "owner",
         scopes: ALL_AUTH_SCOPES,
         subject: STARTUP_PAIRING_SUBJECT,
+        purpose: "startup",
       })
       .pipe(Effect.mapError(internalError("issue a startup pairing link")));
     return pairingUrl(baseUrl, issued.credential);
-  });
-
-  const listClientSessions = Effect.fn("EnvironmentAuth.listClientSessions")(function* (
-    currentSessionId: AuthSessionId,
-  ) {
-    return yield* sessions
-      .listActive(currentSessionId)
-      .pipe(Effect.mapError(internalError("list sessions")));
   });
 
   const revokeSession = Effect.fn("EnvironmentAuth.revokeSession")(function* (
@@ -345,6 +357,9 @@ const make = Effect.gen(function* () {
           pairingLinks: grants.listActive,
           clientSessions: sessions.listActive(currentSessionId),
         }).pipe(
+          Effect.tapError((cause) =>
+            Effect.logError("Could not load the access snapshot.", { cause }),
+          ),
           Effect.mapError(
             () => new AuthAccessStreamError({ message: "Could not load the access snapshot." }),
           ),
@@ -404,7 +419,6 @@ const make = Effect.gen(function* () {
     authenticateWebSocketUpgrade,
     createPairingLink,
     issueStartupPairingUrl,
-    listClientSessions,
     revokeSession,
     streamAccess,
   });

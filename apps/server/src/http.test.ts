@@ -123,3 +123,28 @@ it.live("does not answer readiness challenges without a launch secret", () =>
     assert.strictEqual(response.status, 404);
   }).pipe(Effect.provide(layerServer({}))),
 );
+
+it.live("refuses static paths that climb out of the static directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "starter-traversal-" });
+    const staticDir = path.join(root, "public");
+    yield* fs.makeDirectory(staticDir);
+    yield* fs.writeFileString(path.join(staticDir, "index.html"), "<!doctype html><p>app</p>");
+    yield* fs.writeFileString(path.join(root, "secret.txt"), "outside the static root");
+
+    const responses = yield* Effect.forEach(
+      ["/..%2fsecret.txt", "/%2e%2e/secret.txt", "/assets/..%5c..%5csecret.txt"],
+      (target) =>
+        HttpClient.get(target).pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.text, (body) => ({ status: response.status, body })),
+          ),
+        ),
+    ).pipe(Effect.provide(layerServer({ staticDir })));
+
+    assert.strictEqual(responses[0]?.status, 400);
+    assert.isTrue(responses.every(({ body }) => !body.includes("outside the static root")));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

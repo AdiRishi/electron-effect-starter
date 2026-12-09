@@ -5,7 +5,7 @@ import type * as NodeStream from "node:stream";
 import type { DatabaseMigrationProgress } from "@starter/contracts";
 
 /** The 503 body a client polls while the server is still starting. */
-export interface ServerStartupStatus {
+interface ServerStartupStatus {
   readonly status: "starting";
   readonly migration: DatabaseMigrationProgress | null;
 }

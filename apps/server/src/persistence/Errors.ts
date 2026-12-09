@@ -16,14 +16,14 @@ function summarizeSchemaIssue(issue: SchemaIssue.Issue): string {
   }
 }
 
-export class PersistenceSqlError extends Schema.TaggedError<PersistenceSqlError>()(
-  "PersistenceSqlError",
-  {
-    operation: Schema.String,
-    detail: Schema.optional(Schema.String),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+class PersistenceSqlError extends Schema.TaggedError<
+  PersistenceSqlError,
+  { readonly brand: unique symbol }
+>()("PersistenceSqlError", {
+  operation: Schema.String,
+  detail: Schema.optional(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return this.detail === undefined
       ? `SQL error in ${this.operation}`
@@ -31,14 +31,14 @@ export class PersistenceSqlError extends Schema.TaggedError<PersistenceSqlError>
   }
 }
 
-export class PersistenceDecodeError extends Schema.TaggedError<PersistenceDecodeError>()(
-  "PersistenceDecodeError",
-  {
-    operation: Schema.String,
-    issue: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+class PersistenceDecodeError extends Schema.TaggedError<
+  PersistenceDecodeError,
+  { readonly brand: unique symbol }
+>()("PersistenceDecodeError", {
+  operation: Schema.String,
+  issue: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Decode error in ${this.operation}: ${this.issue}`;
   }

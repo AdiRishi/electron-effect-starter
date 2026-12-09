@@ -52,11 +52,6 @@ const make = Effect.gen(function* () {
   yield* electronApp.on("second-instance", () => {
     activate();
   });
-  // macOS delivers a launch link through open-url, which can fire before configure runs.
-  yield* electronApp.on("open-url", (event) => {
-    event.preventDefault();
-    activate();
-  });
 
   return DesktopSingleInstance.of({
     configure: Effect.gen(function* () {

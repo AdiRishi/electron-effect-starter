@@ -13,23 +13,34 @@ const connectivityLayer = Connectivity.layer({
   ).pipe(Stream.map(currentNetworkStatus)),
 });
 
-const networkTypeChanges = (connection: NetworkInformation | undefined) =>
-  connection === undefined
-    ? Stream.empty
-    : Stream.fromEventListener(connection, "change").pipe(
-        Stream.map(() => connection.type),
-        Stream.changes,
-        Stream.as<Wakeups.ConnectionWakeup>("network-changed"),
-      );
+// `change` also fires for bandwidth and latency estimates on the same network, so only a
+// new connection type counts. Desktop Chromium reports no type and gets no listener.
+const networkTypeChanges = (connection: NetworkInformation | undefined) => {
+  const initialType = connection?.type;
+  if (connection === undefined || initialType === undefined) return Stream.empty;
+  return Stream.fromEventListener(connection, "change").pipe(
+    Stream.map(() => connection.type),
+    Stream.filter((type) => type !== undefined),
+    Stream.mapAccum(
+      () => initialType,
+      (previous, type) => [type, type === previous ? [] : [type]] as const,
+    ),
+    Stream.as<Wakeups.ConnectionWakeup>("network-changed"),
+  );
+};
+
+const isVisible = () => document.visibilityState === "visible";
 
 const wakeupsLayer = Wakeups.layer({
   changes: Stream.mergeAll(
     [
       Stream.fromEventListener(document, "visibilitychange").pipe(
-        Stream.filter(() => document.visibilityState === "visible"),
+        Stream.filter(isVisible),
         Stream.as<Wakeups.ConnectionWakeup>("application-active"),
       ),
+      // A window left visible beside another app never fires visibilitychange when refocused.
       Stream.fromEventListener(window, "focus").pipe(
+        Stream.filter(isVisible),
         Stream.as<Wakeups.ConnectionWakeup>("application-focused"),
       ),
       networkTypeChanges(navigator.connection),

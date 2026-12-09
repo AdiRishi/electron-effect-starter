@@ -14,16 +14,12 @@ export const DesktopUpdateStatus = Schema.Literals([
 ]);
 export type DesktopUpdateStatus = typeof DesktopUpdateStatus.Type;
 
-export const DesktopUpdateChannel = Schema.Literals(["latest", "prerelease"]);
-export type DesktopUpdateChannel = typeof DesktopUpdateChannel.Type;
-
 export const DesktopThemePreference = Schema.Literals(["system", "light", "dark"]);
 export type DesktopThemePreference = typeof DesktopThemePreference.Type;
 
 export const DesktopUpdateState = Schema.Struct({
   enabled: Schema.Boolean,
   status: DesktopUpdateStatus,
-  channel: DesktopUpdateChannel,
   currentVersion: TrimmedNonEmptyString,
   availableVersion: Schema.NullOr(Schema.String),
   downloadedVersion: Schema.NullOr(Schema.String),
@@ -66,7 +62,9 @@ export type DesktopMenuAction = typeof DesktopMenuAction.Type;
 export interface DesktopBridge {
   readonly getAppInfo: () => Promise<DesktopAppInfo>;
   readonly getLocalServerUrl: () => Promise<string>;
-  readonly getLocalAuthToken: () => Promise<DesktopLocalAuthBootstrapResult>;
+  readonly getLocalAuthToken: (options?: {
+    readonly forceRefresh?: boolean;
+  }) => Promise<DesktopLocalAuthBootstrapResult>;
   readonly openExternal: (url: string) => Promise<boolean>;
   readonly getTheme: () => Promise<DesktopThemePreference>;
   readonly setTheme: (theme: DesktopThemePreference) => Promise<void>;

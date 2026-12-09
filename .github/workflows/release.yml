@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, without the leading v (for example 1.2.0 or 1.3.0-beta.1).
+        description: Version to release, without the leading v (for example 1.2.0).
         required: true
         type: string
 
@@ -43,19 +43,20 @@ jobs:
           else
             version="${GITHUB_REF_NAME#v}"
           fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::'$version' is not a semver version."
+          # The app installs every release from the single latest feed, so only stable versions ship.
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not a stable X.Y.Z version."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install dependencies
@@ -94,12 +95,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install dependencies
@@ -152,7 +153,8 @@ jobs:
           fi
           pnpm dist:desktop:artifact "${args[@]}"
 
-      # Both macOS builds write latest-mac.yml; suffix the x64 copy so the release job can merge them.
+      # Both signed macOS builds write latest-mac.yml; suffix the x64 copy so the release job can
+      # merge them. An unsigned macOS build writes no feed.
       - name: Rename x64 macOS update manifest
         if: matrix.platform == 'mac' && matrix.arch == 'x64'
         shell: bash
@@ -184,12 +186,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install script dependencies
@@ -212,8 +214,5 @@ jobs:
           VERSION: ${{ needs.bundles.outputs.version }}
         run: |
           set -euo pipefail
-          flags=(--title "v$VERSION" --generate-notes --target "$GITHUB_SHA")
-          if [[ "$VERSION" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
-          gh release create "v$VERSION" release-assets/* "${flags[@]}"
+          gh release create "v$VERSION" release-assets/* \
+            --title "v$VERSION" --generate-notes --target "$GITHUB_SHA"

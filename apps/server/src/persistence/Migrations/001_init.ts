@@ -47,16 +47,4 @@ export default Effect.gen(function* () {
     CREATE INDEX idx_auth_pairing_links_active
     ON auth_pairing_links(revoked_at, consumed_at, expires_at)
   `;
-
-  yield* sql`
-    CREATE TABLE notes (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      pinned INTEGER NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )
-  `;
-  yield* sql`CREATE INDEX idx_notes_order ON notes(pinned DESC, updated_at DESC)`;
 });

@@ -104,12 +104,13 @@ const startLocalBackend = Effect.gen(function* () {
 
   if (yield* Ref.get(state.quitting)) return false;
   yield* backend.start;
+  yield* Ref.set(state.backendStarted, true);
   yield* logBootstrapInfo("bootstrap backend start requested");
   // The renderer asks for this session first; minting it at readiness saves a round trip.
   yield* Effect.forkScoped(
-    (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth).getBearerSession.pipe(
-      Effect.ignore,
-    ),
+    (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth)
+      .getBearerSession()
+      .pipe(Effect.ignore),
   );
   return true;
 }).pipe(Effect.withSpan("desktop.startLocalBackend"));
@@ -156,8 +157,8 @@ const startup = Effect.gen(function* () {
   yield* applicationMenu.configure;
   if (!backendStarted || (yield* Ref.get(state.quitting))) return;
 
-  // A packaged renderer loads from the bundled assets and waits for the backend over IPC. The
-  // development renderer comes from the Vite server, so its window waits for backend readiness.
+  // A packaged renderer loads from bundled assets and waits for the backend over IPC. In
+  // development the initial window waits for backend readiness, while activate can open it sooner.
   if (!environment.isDevelopment) {
     yield* desktopWindow.ensureMain.pipe(
       Effect.catchCause((cause) => fatalStartupCause("window", cause)),

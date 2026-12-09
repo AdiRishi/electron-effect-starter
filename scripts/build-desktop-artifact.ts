@@ -22,10 +22,7 @@ import { resolvePnpmCommand } from "./lib/pnpm-command.ts";
 
 export const DESKTOP_APP_ID = "com.example.electron-effect-starter";
 export const DESKTOP_PRODUCT_NAME = "Electron Effect Starter";
-const DESKTOP_PROTOCOL_SCHEME = "electron-effect-starter";
 const LINUX_EXECUTABLE_NAME = "electron-effect-starter";
-// Electron sets WM_CLASS from app.setDesktopName (apps/desktop DesktopEnvironment), minus `.desktop`.
-const LINUX_WM_CLASS = "dev.electron-effect-starter";
 const DEFAULT_MOCK_UPDATE_SERVER_PORT = 3000;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -51,96 +48,81 @@ type WorkspaceConfig = typeof WorkspaceConfig.Type;
 const decodeWorkspaceConfig = Schema.decodeUnknownEffect(WorkspaceConfig);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export class UnsupportedHostBuildPlatformError extends Schema.TaggedError<UnsupportedHostBuildPlatformError>()(
-  "UnsupportedHostBuildPlatformError",
-  { hostPlatform: Schema.String },
-) {
+export class UnsupportedHostBuildPlatformError extends Schema.TaggedError<
+  UnsupportedHostBuildPlatformError,
+  { readonly brand: unique symbol }
+>()("UnsupportedHostBuildPlatformError", { hostPlatform: Schema.String }) {
   override get message(): string {
     return `Cannot infer a desktop build platform on ${this.hostPlatform}; pass --platform.`;
   }
 }
 
-export class MissingDesktopBuildInputError extends Schema.TaggedError<MissingDesktopBuildInputError>()(
-  "MissingDesktopBuildInputError",
-  { inputPath: Schema.String },
-) {
+export class MissingDesktopBuildInputError extends Schema.TaggedError<
+  MissingDesktopBuildInputError,
+  { readonly brand: unique symbol }
+>()("MissingDesktopBuildInputError", { inputPath: Schema.String }) {
   override get message(): string {
     return `Missing build output ${this.inputPath}. Run \`pnpm build\` or drop --skip-build.`;
   }
 }
 
-export class DesktopBuildDependencyResolutionError extends Schema.TaggedError<DesktopBuildDependencyResolutionError>()(
-  "DesktopBuildDependencyResolutionError",
-  { packageName: Schema.String, detail: Schema.String },
-) {
+export class DesktopBuildDependencyResolutionError extends Schema.TaggedError<
+  DesktopBuildDependencyResolutionError,
+  { readonly brand: unique symbol }
+>()("DesktopBuildDependencyResolutionError", {
+  packageName: Schema.String,
+  detail: Schema.String,
+}) {
   override get message(): string {
     return `Cannot resolve the staged dependency ${this.packageName}: ${this.detail}`;
   }
 }
 
-export class BuildCommandFailedError extends Schema.TaggedError<BuildCommandFailedError>()(
-  "BuildCommandFailedError",
-  { label: Schema.String, exitCode: Schema.Number },
-) {
+export class BuildCommandFailedError extends Schema.TaggedError<
+  BuildCommandFailedError,
+  { readonly brand: unique symbol }
+>()("BuildCommandFailedError", { label: Schema.String, exitCode: Schema.Number }) {
   override get message(): string {
     return `${this.label} exited with code ${this.exitCode}.`;
   }
 }
 
-export class DesktopBuildNoArtifactsProducedError extends Schema.TaggedError<DesktopBuildNoArtifactsProducedError>()(
-  "DesktopBuildNoArtifactsProducedError",
-  { distPath: Schema.String },
-) {
+export class DesktopBuildNoArtifactsProducedError extends Schema.TaggedError<
+  DesktopBuildNoArtifactsProducedError,
+  { readonly brand: unique symbol }
+>()("DesktopBuildNoArtifactsProducedError", { distPath: Schema.String }) {
   override get message(): string {
     return `electron-builder produced no artifacts in ${this.distPath}.`;
   }
 }
 
-type UpdateChannel = "latest" | "prerelease";
-
-/** Matches the channel names apps/desktop asks electron-updater for. */
-export function resolveDesktopUpdateChannel(version: string): UpdateChannel {
-  return version.includes("-") ? "prerelease" : "latest";
-}
-
 type PublishConfig =
-  | {
-      readonly provider: "github";
-      readonly owner: string;
-      readonly repo: string;
-      readonly releaseType: "release" | "prerelease";
-      readonly channel: UpdateChannel;
-    }
-  | { readonly provider: "generic"; readonly url: string; readonly channel: UpdateChannel };
+  | { readonly provider: "github"; readonly owner: string; readonly repo: string }
+  | { readonly provider: "generic"; readonly url: string };
 
+/** Unsigned macOS builds get no feed: Squirrel.Mac refuses to install an unsigned update. */
 const resolvePublishConfig = Effect.fn("resolvePublishConfig")(function* (input: {
-  readonly version: string;
+  readonly platform: BuildPlatform;
+  readonly signed: boolean;
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
 }) {
+  if (input.platform === "mac" && !input.signed) return null;
   const env = yield* Config.all({
     updateRepository: Config.String("STARTER_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
     githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
   });
-  const channel = resolveDesktopUpdateChannel(input.version);
   const repository =
     Option.getOrUndefined(env.updateRepository)?.trim() ||
     Option.getOrUndefined(env.githubRepository)?.trim();
   const [owner, repo, ...rest] = repository?.split("/") ?? [];
   if (owner && repo && rest.length === 0) {
-    return {
-      provider: "github",
-      owner,
-      repo,
-      releaseType: channel === "prerelease" ? "prerelease" : "release",
-      channel,
-    } satisfies PublishConfig;
+    return { provider: "github", owner, repo } satisfies PublishConfig;
   }
   if (input.mockUpdates) {
     return {
       provider: "generic",
       url: `http://localhost:${input.mockUpdateServerPort ?? DEFAULT_MOCK_UPDATE_SERVER_PORT}`,
-      channel,
     } satisfies PublishConfig;
   }
   return null;
@@ -159,7 +141,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   input: CreateBuildConfigInput,
 ) {
   const publish = yield* resolvePublishConfig(input);
-  const protocols = [{ name: DESKTOP_PRODUCT_NAME, schemes: [DESKTOP_PROTOCOL_SCHEME] }];
+  const path = yield* Path.Path;
+  const scriptsDir = path.join(yield* RepoRoot, "scripts");
 
   return {
     appId: DESKTOP_APP_ID,
@@ -167,7 +150,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     artifactName: "Electron-Effect-Starter-${version}-${arch}.${ext}",
     directories: { buildResources: "apps/desktop/resources", output: "dist" },
     files: ["!**/*.map"],
-    // The app resolves its window icon from <resources>/resources when the ASAR copy is absent.
+    // electron-builder keeps buildResources out of the ASAR, so the app and its Linux desktop entry
+    // read the window icon from <resources>/resources.
     extraResources: [
       { from: "apps/desktop/resources", to: "resources", filter: ["icon.png", "icon.ico"] },
     ],
@@ -182,6 +166,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     },
     // Without an explicit null, electron-builder infers a GitHub feed from tokens in the env.
     publish: publish === null ? null : [publish],
+    // Every release, including a prerelease version, publishes to the single `latest` feed.
+    detectUpdateChannel: false,
+    afterPack: path.join(
+      scriptsDir,
+      input.platform === "linux" ? "linux-after-pack.ts" : "prepare-server-compile-cache.cjs",
+    ),
+    toolsets: input.platform === "linux" ? { appimage: "1.0.3" } : undefined,
     // Platform sections stay undefined off their platform; JSON encoding drops them.
     mac:
       input.platform === "mac"
@@ -189,7 +180,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             target: input.target === "dmg" ? ["dmg", "zip"] : [input.target],
             icon: "icon.icns",
             category: "public.app-category.developer-tools",
-            protocols,
           }
         : undefined,
     linux:
@@ -200,8 +190,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             icon: "icon.png",
             category: "Development",
             maintainer: `${DESKTOP_PRODUCT_NAME} <maintainers@example.com>`,
-            protocols,
-            desktop: { entry: { StartupWMClass: LINUX_WM_CLASS } },
+            // Names the installed entry after desktopName, which also sets its StartupWMClass.
+            syncDesktopName: true,
           }
         : undefined,
     // electron-updater replaces an AppImage in place only when its name has no version.
@@ -434,6 +424,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     author: { name: DESKTOP_PRODUCT_NAME, email: "maintainers@example.com" },
     packageManager: rootPackageJson.packageManager,
     main: `apps/desktop/${desktopPackageJson.main}`,
+    // Matches resolveLinuxDesktopEntryName in apps/desktop, which Electron uses for WM_CLASS.
+    desktopName: `${DESKTOP_APP_ID}.desktop`,
     build: yield* createBuildConfig(options),
     dependencies: stageDependencies,
     devDependencies: { electron: electronVersion },
@@ -443,7 +435,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     `${yield* encodeJsonString(stagePackageJson)}\n`,
   );
 
-  // The stage has no lockfile, which a CI-default frozen install would reject.
+  // The staged package.json exists only for this build, so no lockfile can match it, and a
+  // CI-default frozen install would reject it. Direct dependencies come pinned from the catalog.
   yield* Effect.logInfo("[desktop-artifact] Installing production dependencies...");
   yield* runCommand({
     label: "pnpm install --prod",

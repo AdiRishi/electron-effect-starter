@@ -13,7 +13,7 @@ import { runServerCommand, serveCommand } from "./cli/server.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
-export const cli = Command.make("starter", serverCommandFlags).pipe(
+const cli = Command.make("starter", serverCommandFlags).pipe(
   Command.withDescription("Run the server in this terminal and open it in your browser."),
   Command.withHandler((flags) => runServerCommand(flags, "browser")),
   Command.withSubcommands([serveCommand, pairCommand]),

@@ -11,7 +11,6 @@ const backendOrigin = `http://127.0.0.1:${process.env.STARTER_PORT ?? 3773}`;
 export default defineConfig({
   plugins: [tanstackRouter({ autoCodeSplitting: true }), react({ compiler: true }), tailwindcss()],
   resolve: {
-    tsconfigPaths: true,
     dedupe: ["react", "react-dom"],
   },
   server: {
@@ -27,7 +26,7 @@ export default defineConfig({
           target: backendOrigin,
           // The server compares cookie Origin checks against the URL the client used.
           changeOrigin: false,
-          ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+          ...(prefix === "/ws" ? { ws: true } : {}),
         },
       ]),
     ),

@@ -203,6 +203,24 @@ describe("DesktopWindow", () => {
     }
   });
 
+  it.effect("waits for backend startup before activate opens a new window", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createdCount = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+
+        yield* desktopWindow.activate;
+        assert.strictEqual(yield* Ref.get(createdCount), 0);
+
+        yield* Ref.set(state.backendStarted, true);
+        yield* desktopWindow.activate;
+        assert.strictEqual(yield* Ref.get(createdCount), 1);
+      }).pipe(Effect.provide(layerTest({ window: fake.window, createdCount })));
+    }),
+  );
+
   it.effect("opens no window once quitting has started", () =>
     Effect.gen(function* () {
       const fake = makeFakeBrowserWindow();

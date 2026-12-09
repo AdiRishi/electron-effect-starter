@@ -2,15 +2,15 @@ import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@starter/con
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-export class PrimaryConnectionTarget extends Schema.TaggedClass<PrimaryConnectionTarget>()(
-  "PrimaryConnectionTarget",
-  {
-    environmentId: EnvironmentId,
-    label: Schema.String,
-    httpBaseUrl: Schema.String,
-    wsBaseUrl: Schema.String,
-  },
-) {}
+export class PrimaryConnectionTarget extends Schema.TaggedClass<
+  PrimaryConnectionTarget,
+  { readonly brand: unique symbol }
+>()("PrimaryConnectionTarget", {
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  httpBaseUrl: Schema.String,
+  wsBaseUrl: Schema.String,
+}) {}
 
 export type NetworkStatus = "unknown" | "offline" | "online";
 
@@ -37,19 +37,19 @@ const ConnectionFailureFields = {
   httpStatus: Schema.optionalKey(Schema.Number),
 };
 
-export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
-  "ConnectionTransientError",
-  { reason: ConnectionTransientReason, ...ConnectionFailureFields },
-) {
+export class ConnectionTransientError extends Schema.TaggedError<
+  ConnectionTransientError,
+  { readonly brand: unique symbol }
+>()("ConnectionTransientError", { reason: ConnectionTransientReason, ...ConnectionFailureFields }) {
   override get message(): string {
     return this.detail;
   }
 }
 
-export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlockedError>()(
-  "ConnectionBlockedError",
-  { reason: ConnectionBlockedReason, ...ConnectionFailureFields },
-) {
+export class ConnectionBlockedError extends Schema.TaggedError<
+  ConnectionBlockedError,
+  { readonly brand: unique symbol }
+>()("ConnectionBlockedError", { reason: ConnectionBlockedReason, ...ConnectionFailureFields }) {
   override get message(): string {
     return this.detail;
   }
@@ -61,7 +61,7 @@ export interface PreparedConnection {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
-  /** Carries a single-use `wsTicket`, so it is never logged or reused across attempts. */
+  /** Carries a short-lived `wsTicket`, so it is never logged or reused across attempts. */
   readonly socketUrl: string;
   readonly bearerToken: Redacted.Redacted<string> | null;
   readonly target: PrimaryConnectionTarget;
@@ -87,24 +87,6 @@ export interface SupervisorConnectionState {
   readonly generation: number;
   readonly lastFailure: ConnectionAttemptError | null;
   readonly retryAt: number | null;
-}
-
-export type ConnectionProjectionPhase = "disconnected" | "synchronizing" | "ready";
-
-export function connectionProjectionPhase(
-  state: SupervisorConnectionState,
-): ConnectionProjectionPhase {
-  switch (state.phase) {
-    case "connecting":
-      return "synchronizing";
-    case "connected":
-      return "ready";
-    case "available":
-    case "offline":
-    case "backoff":
-    case "blocked":
-      return "disconnected";
-  }
 }
 
 export const AVAILABLE_CONNECTION_STATE: SupervisorConnectionState = Object.freeze({

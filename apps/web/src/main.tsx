@@ -7,6 +7,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { type AppSession, resolveAppSession } from "./auth/gate.ts";
+import { handleChunkLoadErrors } from "./chunkReloadGuard.ts";
 import { StartupError } from "./components/StartupError.tsx";
 import { errorMessage } from "./errorMessage.ts";
 import { routeTree } from "./routeTree.gen.ts";
@@ -21,6 +22,8 @@ declare module "@tanstack/react-router" {
     router: ReturnType<typeof createAppRouter>;
   }
 }
+
+handleChunkLoadErrors();
 
 const registry = AtomRegistry.make({ scheduleTask, defaultIdleTTL: 400 });
 // Applies the saved theme before the first paint, on every route.

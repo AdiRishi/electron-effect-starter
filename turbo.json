@@ -1,25 +1,41 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "stream",
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "tsconfig.effect.json",
+    "vitest.config.ts",
+    ".nvmrc"
+  ],
+  "globalPassThroughEnv": ["CI", "PLAYWRIGHT_BROWSERS_PATH", "STARTER_*", "VITE_DEV_SERVER_URL"],
   "tasks": {
-    "build": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!dist/**", "!dist-electron/**", "!**/*.test.{ts,tsx}"],
-      "outputs": ["dist/**", "dist-electron/**"]
+    // Workspace packages ship raw TypeScript, so a dependency's source is part of a dependent's
+    // input. This no-op task carries that edge without building anything.
+    "transit": {
+      "dependsOn": ["^transit"]
     },
     "typecheck": {
-      "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "!*.tsbuildinfo"],
+      "dependsOn": ["transit"],
       "outputs": []
     },
     "test": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!*.tsbuildinfo"],
+      "dependsOn": ["transit"],
       "outputs": []
     },
-    "dev": {
-      "cache": false,
-      "persistent": true
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.test.{ts,tsx}"],
+      "outputs": ["dist/**", "dist-electron/**"]
+    },
+    "@starter/server#build": {
+      "dependsOn": ["^build", "@starter/web#build"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.test.{ts,tsx}"],
+      "outputs": ["dist/**"]
+    },
+    "@starter/desktop#build": {
+      "dependsOn": ["^build", "@starter/server#build"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.test.{ts,tsx}"],
+      "outputs": ["dist-electron/**"]
     }
   }
 }

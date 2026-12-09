@@ -29,13 +29,13 @@ export function getDesktopUrl(isDevelopment: boolean): string {
   return `${getDesktopOrigin(isDevelopment)}/`;
 }
 
-export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
-  "ElectronProtocolRegistrationError",
-  {
-    scheme: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
+export class ElectronProtocolRegistrationError extends Schema.TaggedError<
+  ElectronProtocolRegistrationError,
+  { readonly brand: unique symbol }
+>()("ElectronProtocolRegistrationError", {
+  scheme: Schema.String,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Failed to register Electron protocol scheme "${this.scheme}".`;
   }
@@ -54,14 +54,20 @@ export class ElectronProtocol extends Context.Service<
   }
 >()("@starter/desktop/electron/ElectronProtocol") {}
 
-function makeDesktopContentSecurityPolicy(scheme: string): string {
+export function makeDesktopContentSecurityPolicy(input: {
+  readonly scheme: string;
+  readonly isDevelopment: boolean;
+}): string {
+  const { scheme } = input;
   return [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+    // Vite injects an inline React Refresh preamble in development.
+    input.isDevelopment ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'",
     // The renderer talks to the local backend over loopback HTTP and WebSocket.
     "connect-src 'self' blob: http: https: ws: wss:",
     `img-src 'self' ${scheme}: blob: data: http: https:`,
     `media-src 'self' ${scheme}: blob: http: https:`,
+    // @ui-sdk/core inserts <style> elements unless the page declares a csp-nonce meta tag.
     "style-src 'self' 'unsafe-inline'",
     `font-src 'self' ${scheme}: data:`,
     "worker-src 'self' blob:",
@@ -117,7 +123,7 @@ function isDocumentRequest(request: Request) {
     : destination === "document";
 }
 
-const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
+export const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
   assetDirectory: string,
 ) {
@@ -162,7 +168,10 @@ const make = Effect.gen(function* () {
 
   const registerDesktopProtocol = Effect.fn("desktop.electron.protocol.registerDesktopProtocol")(
     function* (input: DesktopProtocolRegistrationInput) {
-      const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input.scheme);
+      const contentSecurityPolicy = makeDesktopContentSecurityPolicy({
+        scheme: input.scheme,
+        isDevelopment: "targetOrigin" in input,
+      });
       const handle = (request: Request) =>
         "assetDirectory" in input
           ? serveDesktopAsset(request, input.assetDirectory).pipe(

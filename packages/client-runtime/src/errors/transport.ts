@@ -9,7 +9,7 @@ const isConnectionTransientError = Schema.is(ConnectionTransientError);
 const isEnvironmentRpcUnavailableError = Schema.is(EnvironmentRpcUnavailableError);
 
 /** Whether a failure came from the connection rather than from the server's answer. */
-export function isTransportError(error: unknown): boolean {
+function isTransportError(error: unknown): boolean {
   return (
     isRpcClientError(error) ||
     isEnvironmentRpcUnavailableError(error) ||

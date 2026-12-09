@@ -8,10 +8,6 @@
       "types": "./src/connection/index.ts",
       "import": "./src/connection/index.ts"
     },
-    "./rpc": {
-      "types": "./src/rpc/index.ts",
-      "import": "./src/rpc/index.ts"
-    },
     "./environment": {
       "types": "./src/environment/index.ts",
       "import": "./src/environment/index.ts"
@@ -23,10 +19,6 @@
     "./platform": {
       "types": "./src/platform/index.ts",
       "import": "./src/platform/index.ts"
-    },
-    "./clock": {
-      "types": "./src/clock.ts",
-      "import": "./src/clock.ts"
     },
     "./state/runtime": {
       "types": "./src/state/runtime.ts",

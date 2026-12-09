@@ -3,7 +3,7 @@ import {
   EnvironmentSupervisor,
   PrimaryConnectionTarget,
 } from "@starter/client-runtime/connection";
-import { deriveWsUrl, fetchEnvironmentDescriptor } from "@starter/client-runtime/environment";
+import { deriveWsUrl } from "@starter/client-runtime/environment";
 import { PrimaryEnvironmentAuth } from "@starter/client-runtime/platform";
 import { createAuthAccessAtom } from "@starter/client-runtime/state/auth";
 import { createNotesAtoms } from "@starter/client-runtime/state/notes";
@@ -14,10 +14,14 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Socket from "effect/socket/Socket";
 
-import { type Backend, runBackend } from "./backend.ts";
+import type { Backend } from "./backend.ts";
 import { browserPlatformLayer } from "./platform.ts";
 
-function createClientEnvironment(backend: Backend, descriptor: ExecutionEnvironmentDescriptor) {
+/** Takes the server's descriptor, read before the first connection, because the target needs its environment id. */
+export function createClientEnvironment(
+  backend: Backend,
+  descriptor: ExecutionEnvironmentDescriptor,
+) {
   const target = new PrimaryConnectionTarget({
     environmentId: descriptor.environmentId,
     label: descriptor.label,
@@ -50,12 +54,3 @@ function createClientEnvironment(backend: Backend, descriptor: ExecutionEnvironm
 }
 
 export type ClientEnvironment = ReturnType<typeof createClientEnvironment>;
-
-/** The target needs the server's environment id, so the descriptor is read before the first connection. */
-export async function connectClient(backend: Backend): Promise<ClientEnvironment> {
-  const descriptor = await runBackend(
-    backend,
-    fetchEnvironmentDescriptor({ httpBaseUrl: backend.httpBaseUrl }),
-  );
-  return createClientEnvironment(backend, descriptor);
-}

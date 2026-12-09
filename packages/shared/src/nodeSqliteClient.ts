@@ -29,7 +29,7 @@ import * as Statement from "effect/sql/Statement";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
-export interface SqliteClientConfig {
+interface SqliteClientConfig {
   readonly filename: string;
   readonly readonly?: boolean | undefined;
   readonly spanAttributes?: Record<string, unknown> | undefined;
@@ -105,22 +105,22 @@ const TransactionAcquire = Context.Reference<
   | undefined
 >("@starter/shared/nodeSqliteClient/TransactionAcquire", { defaultValue: () => undefined });
 
-export class UnsupportedNodeSqliteVersionError extends Schema.TaggedError<UnsupportedNodeSqliteVersionError>()(
-  "UnsupportedNodeSqliteVersionError",
-  {
-    nodeVersion: Schema.String,
-    requirement: Schema.String,
-  },
-) {
+export class UnsupportedNodeSqliteVersionError extends Schema.TaggedError<
+  UnsupportedNodeSqliteVersionError,
+  { readonly brand: unique symbol }
+>()("UnsupportedNodeSqliteVersionError", {
+  nodeVersion: Schema.String,
+  requirement: Schema.String,
+}) {
   override get message(): string {
     return `Node.js ${this.nodeVersion} is missing required node:sqlite APIs. Upgrade to ${this.requirement}.`;
   }
 }
 
-export class UnsupportedNodeSqliteOperationError extends Schema.TaggedError<UnsupportedNodeSqliteOperationError>()(
-  "UnsupportedNodeSqliteOperationError",
-  {},
-) {
+export class UnsupportedNodeSqliteOperationError extends Schema.TaggedError<
+  UnsupportedNodeSqliteOperationError,
+  { readonly brand: unique symbol }
+>()("UnsupportedNodeSqliteOperationError", {}) {
   override get message(): string {
     return "Node SQLite does not support executeStream.";
   }

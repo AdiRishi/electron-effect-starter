@@ -6,11 +6,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 
-export class SecretStoreError extends Schema.TaggedError<SecretStoreError>()("SecretStoreError", {
-  operation: Schema.Literals(["secure", "read", "create", "generate"]),
+class SecretStoreError extends Schema.TaggedError<
+  SecretStoreError,
+  { readonly brand: unique symbol }
+>()("SecretStoreError", {
+  operation: Schema.Literals(["secure", "read", "repair", "create", "generate"]),
   secret: Schema.String,
   cause: Schema.Defect(),
 }) {
@@ -20,7 +24,6 @@ export class SecretStoreError extends Schema.TaggedError<SecretStoreError>()("Se
 }
 
 export interface ServerSecretStoreShape {
-  readonly get: (name: string) => Effect.Effect<Option.Option<Uint8Array>, SecretStoreError>;
   /** Reads the secret, or creates it from `bytes` random bytes when it does not exist yet. */
   readonly getOrCreateRandom: (
     name: string,
@@ -48,6 +51,9 @@ const make = Effect.gen(function* () {
     );
 
   const secretPath = (name: string) => path.join(secretsDir, `${name}.bin`);
+  const emptySecretRepair = yield* Semaphore.make(1);
+  const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
+    Option.isNone(secret) || secret.value.byteLength > 0;
 
   const get = Effect.fn("ServerSecretStore.get")(function* (name: string) {
     return yield* fs.readFile(secretPath(name)).pipe(
@@ -92,11 +98,37 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const remove = (name: string) =>
+    fs
+      .remove(secretPath(name))
+      .pipe(
+        Effect.mapError(
+          (cause) => new SecretStoreError({ operation: "repair", secret: name, cause }),
+        ),
+      );
+
+  // A truncated secret file, such as one cut short by a power loss or emptied by hand, would make
+  // an empty HMAC key. Re-read under the permit, and keep it until an interrupted removal settles, so
+  // a caller that saw the empty file cannot remove a key another caller created.
+  const getUsable = (name: string) =>
+    get(name).pipe(
+      Effect.filterOrElse(isMissingOrNonEmpty, () =>
+        emptySecretRepair.withPermits(1)(
+          get(name).pipe(
+            Effect.filterOrElse(isMissingOrNonEmpty, () =>
+              remove(name).pipe(Effect.as(Option.none<Uint8Array>())),
+            ),
+            Effect.uninterruptible,
+          ),
+        ),
+      ),
+    );
+
   const getOrCreateRandom = Effect.fn("ServerSecretStore.getOrCreateRandom")(function* (
     name: string,
     bytes: number,
   ) {
-    const existing = yield* get(name);
+    const existing = yield* getUsable(name);
     if (Option.isSome(existing)) return existing.value;
     const generated = yield* random
       .randomBytes(bytes)
@@ -107,7 +139,7 @@ const make = Effect.gen(function* () {
       );
     if (yield* create(name, generated)) return generated;
     // Another process created it first; use theirs.
-    const winner = yield* get(name);
+    const winner = yield* getUsable(name);
     if (Option.isSome(winner)) return winner.value;
     return yield* new SecretStoreError({
       operation: "read",
@@ -116,7 +148,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  return ServerSecretStore.of({ get, getOrCreateRandom });
+  return ServerSecretStore.of({ getOrCreateRandom });
 });
 
 export const layer = Layer.effect(ServerSecretStore, make);

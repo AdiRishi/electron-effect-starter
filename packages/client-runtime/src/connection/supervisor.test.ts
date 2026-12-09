@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -88,7 +89,6 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       Effect.succeed({
         client,
         initialConfig: Effect.succeed(SERVER_CONFIG),
-        subscribeServerConfig: () => Stream.never,
         ready: Effect.void,
         probe: options?.probe?.(sessionNumber) ?? Effect.void,
         inboundFrames: Effect.succeed(0),
@@ -128,7 +128,14 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   );
 
   return {
-    dependencies,
+    start: (
+      target: PrimaryConnectionTarget,
+      options?: EnvironmentSupervisor.EnvironmentSupervisorOptions,
+    ) =>
+      Layer.build(
+        EnvironmentSupervisor.layer(target, options).pipe(Layer.provide(dependencies)),
+      ).pipe(Effect.map(Context.get(EnvironmentSupervisor.EnvironmentSupervisor))),
+    setNetwork: (status: NetworkStatus) => SubscriptionRef.set(networkStatus, status),
     prepareCount,
     sessionCount,
     releaseCount,
@@ -144,9 +151,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("connects once desired and publishes each stage of the attempt", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET).pipe(
-        Effect.provide(harness.dependencies),
-      );
+      const supervisor = yield* harness.start(TARGET);
       expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("available");
       expect(yield* Ref.get(harness.prepareCount)).toBe(0);
 
@@ -177,9 +182,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("backs off exponentially from 2 seconds up to 5 minutes", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ prepare: () => Effect.fail(transient()) });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
 
       const delays: Array<number> = [];
       for (let attempt = 1; attempt <= 10; attempt++) {
@@ -208,9 +211,7 @@ describe("EnvironmentSupervisor", () => {
         const harness = yield* makeHarness({
           prepare: (attempt) => (attempt <= 2 ? Effect.fail(transient()) : Effect.void),
         });
-        const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-          initiallyDesired: true,
-        }).pipe(Effect.provide(harness.dependencies));
+        const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
 
         yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
         yield* TestClock.adjust("2 seconds");
@@ -235,9 +236,7 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const probes = yield* Queue.unbounded<number>();
       const harness = yield* makeHarness({ probe: (session) => Queue.offer(probes, session) });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* harness.wake("application-active");
@@ -259,9 +258,7 @@ describe("EnvironmentSupervisor", () => {
             Effect.andThen(session === 1 ? Effect.never : Effect.void),
           ),
       });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* harness.wake("application-active");
@@ -295,9 +292,7 @@ describe("EnvironmentSupervisor", () => {
         // The host is unreachable too, so only the probe deadline decides.
         checkHost: Effect.succeed("silent"),
       });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
 
       yield* TestClock.adjust("10 seconds");
@@ -327,9 +322,7 @@ describe("EnvironmentSupervisor", () => {
           awaitingReply: (session) => Effect.succeed(session === 1),
           probe: (session) => (session === 1 ? Effect.never : Effect.void),
         });
-        const supervisor = yield* EnvironmentSupervisor.make(target, {
-          initiallyDesired: true,
-        }).pipe(Effect.provide(harness.dependencies));
+        const supervisor = yield* harness.start(target, { initiallyDesired: true });
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
 
         // The request goes unanswered on the second check, then the socket
@@ -346,12 +339,10 @@ describe("EnvironmentSupervisor", () => {
       }),
   );
 
-  it.effect("connects to the primary environment while the device reports offline", () =>
+  it.effect("connects to a loopback host while the device reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ networkStatus: "offline" });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* harness.start(LOOPBACK_TARGET, { initiallyDesired: true });
 
       const connected = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
 
@@ -359,16 +350,148 @@ describe("EnvironmentSupervisor", () => {
     }),
   );
 
-  it.effect.each(["retry", "credentials-changed"] as const)(
+  it.effect("waits offline to reach a remote host until the network returns", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ networkStatus: "offline" });
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "offline",
+        network: "offline",
+      });
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+
+      yield* harness.setNetwork("online");
+      const connected = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(connected).toMatchObject({ network: "online", attempt: 1 });
+    }),
+  );
+
+  it.effect("waits offline instead of backing off when a remote session drops while offline", () =>
+    Effect.gen(function* () {
+      const probes = yield* Queue.unbounded<number>();
+      const harness = yield* makeHarness({ probe: (session) => Queue.offer(probes, session) });
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      // The probe answers, so an offline report alone keeps the live session.
+      yield* harness.setNetwork("offline");
+      expect(yield* Queue.take(probes)).toBe(1);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        network: "offline",
+      });
+
+      yield* harness.closeLatestSession;
+      yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+
+      yield* harness.setNetwork("online");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+    }),
+  );
+
+  it.effect("tries an explicit retry while the device reports offline", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ networkStatus: "offline" });
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+      yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+
+      yield* supervisor.retryNow;
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+    }),
+  );
+
+  it.effect("does not probe a live session when the window takes focus", () =>
+    Effect.gen(function* () {
+      const probes = yield* Queue.unbounded<number>();
+      const harness = yield* makeHarness({ probe: (session) => Queue.offer(probes, session) });
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      yield* harness.wake("application-focused");
+      yield* TestClock.adjust("1 minute");
+
+      expect(yield* Queue.size(probes)).toBe(0);
+    }),
+  );
+
+  it.effect.each(["backoff", "blocked"] as const)(
+    "does not cut a %s connection's wait short when the window takes focus",
+    (phase) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: () => Effect.fail(phase === "blocked" ? blocked() : transient()),
+        });
+        const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+        yield* awaitState(supervisor.state, (state) => state.phase === phase);
+
+        yield* harness.wake("application-focused");
+        // The first retry of a transient failure waits 2 seconds.
+        yield* TestClock.adjust("1999 millis");
+
+        expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+      }),
+  );
+
+  it.effect("retries at once from the start of the ladder when asked during a backoff", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (attempt) => (attempt <= 2 ? Effect.fail(transient()) : Effect.void),
+      });
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust("2 seconds");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt === 2,
+      );
+
+      yield* supervisor.retryNow;
+
+      const connected = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(connected).toMatchObject({ attempt: 1, lastFailure: null });
+      expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+    }),
+  );
+
+  it.effect("releases the live session on disconnect and stays idle until asked to connect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      yield* supervisor.disconnect;
+      yield* awaitState(supervisor.state, (state) => state.phase === "available");
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+
+      yield* supervisor.connect;
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+    }),
+  );
+
+  it.effect.each(["retry", "application-active"] as const)(
     "parks a blocked connection until %s",
     (trigger) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
           prepare: (attempt) => (attempt === 1 ? Effect.fail(blocked()) : Effect.void),
         });
-        const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-          initiallyDesired: true,
-        }).pipe(Effect.provide(harness.dependencies));
+        const supervisor = yield* harness.start(TARGET, { initiallyDesired: true });
 
         const parked = yield* awaitState(supervisor.state, (state) => state.phase === "blocked");
         expect(parked.lastFailure).toMatchObject({
@@ -388,9 +511,9 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const scope = yield* Scope.make();
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies), Scope.provide(scope));
+      const supervisor = yield* harness
+        .start(TARGET, { initiallyDesired: true })
+        .pipe(Scope.provide(scope));
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
 
       yield* Scope.close(scope, Exit.void);

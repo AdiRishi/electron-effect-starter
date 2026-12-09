@@ -14,10 +14,10 @@ import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
-export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
-  "ServerOwnsDatabaseError",
-  { stateDir: Schema.String },
-) {
+class ServerOwnsDatabaseError extends Schema.TaggedError<
+  ServerOwnsDatabaseError,
+  { readonly brand: unique symbol }
+>()("ServerOwnsDatabaseError", { stateDir: Schema.String }) {
   override get message(): string {
     return `A running server owns ${this.stateDir}, and this command would change its database schema. Use the CLI that matches the running server, or stop that server, then retry. The database was not changed.`;
   }
@@ -123,7 +123,7 @@ const makeLayerFromPath = <E, R>(setup: Layer.Layer<never, E, R>) =>
     );
   }, Layer.unwrap);
 
-export const layerFromPath = makeLayerFromPath(layerSetup);
+const layerFromPath = makeLayerFromPath(layerSetup);
 
 export const layerMemory = Layer.provideMerge(
   layerSetup,

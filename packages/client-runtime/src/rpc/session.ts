@@ -1,9 +1,4 @@
-import {
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  WS_METHODS,
-  type WsRpcGroup,
-} from "@starter/contracts";
+import { type ServerConfig, WS_METHODS, type WsRpcGroup } from "@starter/contracts";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
@@ -13,15 +8,11 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -29,11 +20,10 @@ import * as Stream from "effect/Stream";
 import type * as Rpc from "effect/rpc/Rpc";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcClient from "effect/rpc/RpcClient";
-import * as RpcClientError from "effect/rpc/RpcClientError";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { recordServerClock } from "../clock.ts";
 import {
   type ConnectionAttemptError,
   ConnectionBlockedError,
@@ -66,6 +56,10 @@ function withIdleOnlyClientPings(
     readonly onPingTimeout: () => void;
   },
 ): Socket.Socket {
+  // A zero interval would ping in a tight loop, and an infinite one cannot be scheduled.
+  if (!Duration.isFinite(options.pingInterval) || Duration.toMillis(options.pingInterval) <= 0) {
+    return socket;
+  }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
   const probeReplyWindowNanos = minBigInt(intervalNanos, timeoutNanos);
@@ -145,11 +139,6 @@ type ProbeError = Effect.Error<ReturnType<WsRpcProtocolClient[typeof WS_METHODS.
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
-  /** Replays the current config as a snapshot, then every later update on this socket. */
-  readonly subscribeServerConfig: () => Stream.Stream<
-    ServerConfigStreamEvent,
-    RpcClientError.RpcClientError
-  >;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
@@ -172,22 +161,6 @@ export class RpcSessionFactory extends Context.Service<
   }
 >()("@starter/client-runtime/rpc/session/RpcSessionFactory") {}
 
-interface ServerConfigReplayState {
-  readonly config: ServerConfig;
-  readonly revision: number;
-}
-
-interface BufferedServerConfigEvent {
-  readonly event: ServerConfigStreamEvent;
-  readonly replay: ServerConfigReplayState;
-}
-
-const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
-  version: 1,
-  type: "snapshot",
-  config,
-});
-
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
 
 function mapSessionRpcError(
@@ -206,11 +179,6 @@ function mapSessionRpcError(
         : new ConnectionTransientError({ reason: "transport", detail: error.message });
   }
 }
-
-const serverTimeMillis = (serverTime: string | undefined) =>
-  serverTime === undefined
-    ? undefined
-    : Option.getOrUndefined(Option.map(DateTime.make(serverTime), DateTime.toEpochMillis));
 
 const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionOptions = {}) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
@@ -352,13 +320,7 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
     const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
 
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
-    const serverConfigExit = yield* Deferred.make<
-      void,
-      ServerConfigSubscriptionError | ConnectionAttemptError
-    >();
     const configSubscriptionClosed = yield* Deferred.make<never, ConnectionAttemptError>();
-    const serverConfigState = yield* Ref.make(Option.none<ServerConfigReplayState>());
-    const serverConfigUpdates = yield* PubSub.sliding<BufferedServerConfigEvent>(64);
     const configSubscriptionEndedError = new ConnectionTransientError({
       reason: "remote-unavailable",
       detail: `${connection.label} config subscription ended.`,
@@ -367,35 +329,9 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
     let closingSession = false;
 
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig]({}).pipe(
-      Stream.runForEach((event) =>
-        Effect.gen(function* () {
-          const isInitialConfig =
-            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
-          const buffered = yield* Ref.modify(serverConfigState, (current) => {
-            // An update before the first snapshot has nothing to replay against.
-            if (Option.isNone(current) && event.type !== "snapshot") {
-              return [Option.none<BufferedServerConfigEvent>(), current] as const;
-            }
-            const next: ServerConfigReplayState = {
-              config: event.config,
-              revision: Option.match(current, {
-                onNone: () => 1,
-                onSome: (state) => state.revision + 1,
-              }),
-            };
-            return [Option.some({ event, replay: next }), Option.some(next)] as const;
-          });
-          // Subscribers wait for readiness and replay the first snapshot from the ref.
-          if (!isInitialConfig && Option.isSome(buffered)) {
-            yield* PubSub.publish(serverConfigUpdates, buffered.value);
-          }
-          if (event.type === "snapshot") {
-            yield* Deferred.succeed(initialConfigDeferred, event.config);
-          }
-        }),
-      ),
+      Stream.runForEach((event) => Deferred.succeed(initialConfigDeferred, event.config)),
       // An unreadable first snapshot means the versions are incompatible. A later
-      // unreadable update ends the session, and the reconnect's snapshot decides.
+      // unreadable event ends the session, and the reconnect's snapshot decides.
       Effect.catchDefect((defect) =>
         Schema.isSchemaError(defect)
           ? Effect.logWarning("Server configuration failed to decode.", {
@@ -407,7 +343,7 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
                   Deferred.isDoneUnsafe(initialConfigDeferred)
                     ? new ConnectionTransientError({
                         reason: "remote-unavailable",
-                        detail: `${connection.label} sent a server configuration update this client could not read.`,
+                        detail: `${connection.label} sent a server configuration this client could not read.`,
                       })
                     : new ConnectionBlockedError({
                         reason: "unsupported",
@@ -420,16 +356,10 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
       ),
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit) || (Cause.hasInterruptsOnly(exit.cause) && !closingSession)) {
-          return Effect.all([
-            Deferred.succeed(serverConfigExit, undefined),
-            Deferred.fail(configSubscriptionClosed, configSubscriptionEndedError),
-          ]).pipe(Effect.asVoid);
+          return Deferred.fail(configSubscriptionClosed, configSubscriptionEndedError);
         }
         if (Cause.hasInterruptsOnly(exit.cause)) return Effect.void;
-        return Effect.all([
-          Deferred.failCause(serverConfigExit, exit.cause),
-          Deferred.failCause(configSubscriptionClosed, Cause.map(exit.cause, mapRpcError)),
-        ]).pipe(Effect.asVoid);
+        return Deferred.failCause(configSubscriptionClosed, Cause.map(exit.cause, mapRpcError));
       }),
     );
     yield* serverConfigSource.pipe(Effect.forkScoped);
@@ -442,10 +372,7 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
 
     const initialConfig = Effect.raceFirst(
       Deferred.await(initialConfigDeferred),
-      Deferred.await(serverConfigExit).pipe(
-        Effect.mapError(mapRpcError),
-        Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
-      ),
+      Deferred.await(configSubscriptionClosed),
     ).pipe(
       Effect.filterOrElse(
         (config) => config.environment.environmentId === connection.environmentId,
@@ -458,89 +385,16 @@ const make = Effect.fn("RpcSessionFactory.make")(function* (options: RpcSessionO
       Effect.withSpan("environment.initialSync"),
     );
 
-    const serverConfigEvents = Stream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(serverConfigUpdates);
-        const snapshot = yield* Ref.get(serverConfigState);
-        if (Option.isNone(snapshot)) return Stream.empty;
-        const updates = Stream.fromSubscription(subscription).pipe(
-          Stream.filter((buffered) => buffered.replay.revision > snapshot.value.revision),
-          Stream.mapAccum(
-            () => snapshot.value.revision,
-            (revision, buffered) => [
-              buffered.replay.revision,
-              // The sliding buffer dropped updates in between; the latest config replaces them.
-              buffered.replay.revision === revision + 1
-                ? [buffered.event]
-                : [snapshotEvent(buffered.replay.config)],
-            ],
-          ),
-        );
-        const terminal = Stream.fromEffect(Deferred.await(serverConfigExit)).pipe(Stream.drain);
-        return Stream.concat(
-          Stream.make(snapshotEvent(snapshot.value.config)),
-          Stream.merge(updates, terminal, { haltStrategy: "either" }),
-        );
-      }),
-    ).pipe(
-      Stream.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Stream.failCause(
-            Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason)),
-          );
-        }
-        // The supervisor keeps the original cause. Durable consumers need a
-        // transport-shaped failure so they wait for the replacement session.
-        return Stream.fail(
-          new RpcClientError.RpcClientError({
-            reason: new RpcClientError.RpcClientDefect({
-              message: `${connection.label} config subscription failed.`,
-              cause,
-            }),
-          }),
-        );
-      }),
-    );
-    const subscribeServerConfig = () =>
-      Stream.unwrap(
-        initialConfig.pipe(
-          Effect.mapError(
-            (cause) =>
-              new RpcClientError.RpcClientError({
-                reason: new RpcClientError.RpcClientDefect({
-                  message: `${connection.label} config subscription failed.`,
-                  cause,
-                }),
-              }),
-          ),
-          Effect.as(serverConfigEvents),
-        ),
-      );
-
     const probe = initialConfig.pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          const requestedAtMs = yield* Clock.currentTimeMillis;
-          const result = yield* protocolClient[WS_METHODS.serverProbe]({}).pipe(
-            Effect.mapError(mapRpcError),
-          );
-          const serverTimeMs = serverTimeMillis(result.serverTime);
-          if (serverTimeMs !== undefined) {
-            recordServerClock(connection.environmentId, {
-              serverTimeMs,
-              requestedAtMs,
-              receivedAtMs: yield* Clock.currentTimeMillis,
-            });
-          }
-        }),
-      ),
+      Effect.andThen(protocolClient[WS_METHODS.serverProbe]({})),
+      Effect.mapError(mapRpcError),
+      Effect.asVoid,
       Effect.withSpan("RpcSession.probe"),
     );
 
     return {
       client: protocolClient,
       initialConfig,
-      subscribeServerConfig,
       ready: Effect.asVoid(initialConfig),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),

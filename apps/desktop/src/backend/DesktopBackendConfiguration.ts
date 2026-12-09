@@ -26,30 +26,30 @@ export const BACKEND_TERMINATE_GRACE = Duration.seconds(5);
 // orphan a backend whose shutdown hangs.
 export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(BACKEND_TERMINATE_GRACE, Duration.seconds(2));
 
-export const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
+const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 const DESKTOP_BACKEND_BIND_HOST = "127.0.0.1";
 const DESKTOP_BACKEND_CONTROL_FD = 4;
 const DESKTOP_ENV_PREFIX = "STARTER_";
 
-export class DesktopBackendPortUnavailableError extends Schema.TaggedError<DesktopBackendPortUnavailableError>()(
-  "DesktopBackendPortUnavailableError",
-  {
-    startPort: Schema.Int,
-    maxPort: Schema.Int,
-    hosts: Schema.Array(Schema.String),
-  },
-) {
+class DesktopBackendPortUnavailableError extends Schema.TaggedError<
+  DesktopBackendPortUnavailableError,
+  { readonly brand: unique symbol }
+>()("DesktopBackendPortUnavailableError", {
+  startPort: Schema.Int,
+  maxPort: Schema.Int,
+  hosts: Schema.Array(Schema.String),
+}) {
   override get message(): string {
     return `No desktop backend port is available on hosts ${this.hosts.join(", ")} between ${this.startPort} and ${this.maxPort}.`;
   }
 }
 
-export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedError<DesktopDevelopmentBackendPortRequiredError>()(
-  "DesktopDevelopmentBackendPortRequiredError",
-  {},
-) {
+class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedError<
+  DesktopDevelopmentBackendPortRequiredError,
+  { readonly brand: unique symbol }
+>()("DesktopDevelopmentBackendPortRequiredError", {}) {
   override get message(): string {
     return "STARTER_PORT is required in desktop development so the Vite proxy can reach the server.";
   }
@@ -80,9 +80,7 @@ export class DesktopBackendConfiguration extends Context.Service<
 >()("@starter/desktop/backend/DesktopBackendConfiguration") {}
 
 /** Blanks every inherited `STARTER_*` variable so the desktop's settings cannot leak into the server. */
-export const backendChildEnv = (
-  inherited: NodeJS.ProcessEnv,
-): Record<string, string | undefined> => ({
+const backendChildEnv = (inherited: NodeJS.ProcessEnv): Record<string, string | undefined> => ({
   ...Object.fromEntries(
     Object.keys(inherited)
       .filter((name) => name.startsWith(DESKTOP_ENV_PREFIX))

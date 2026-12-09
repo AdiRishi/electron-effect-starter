@@ -9,12 +9,17 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { type Backend, cookieAuth, runBackend } from "../connection/backend.ts";
+import {
+  type Backend,
+  cookieAuth,
+  retryWhileServerStarts,
+  runBackend,
+} from "../connection/backend.ts";
 
-export class PairingTokenRejectedError extends Schema.TaggedError<PairingTokenRejectedError>()(
-  "PairingTokenRejectedError",
-  {},
-) {
+class PairingTokenRejectedError extends Schema.TaggedError<
+  PairingTokenRejectedError,
+  { readonly brand: unique symbol }
+>()("PairingTokenRejectedError", {}) {
   override get message(): string {
     return "That pairing token is invalid or has expired. Ask for a new sign-in link.";
   }
@@ -24,7 +29,9 @@ export class PairingTokenRejectedError extends Schema.TaggedError<PairingTokenRe
 export async function exchangePairingToken(httpBaseUrl: string, credential: string) {
   await runBackend(
     { httpBaseUrl, auth: cookieAuth, desktop: false },
-    bootstrapAuthSession(httpBaseUrl, { credential }).pipe(
+    retryWhileServerStarts(bootstrapAuthSession(httpBaseUrl, { credential }), {
+      retryOnTimeout: false,
+    }).pipe(
       Effect.catchTags({
         EnvironmentAuthInvalidError: () => Effect.fail(new PairingTokenRejectedError()),
         EnvironmentHttpBadRequestError: () => Effect.fail(new PairingTokenRejectedError()),
@@ -33,12 +40,18 @@ export async function exchangePairingToken(httpBaseUrl: string, credential: stri
   );
 }
 
+/** A session the server already revoked or expired counts as signed out. */
 export async function signOut(backend: Backend) {
-  await runBackend(backend, logoutAuthSession(backend.httpBaseUrl));
+  await runBackend(
+    backend,
+    logoutAuthSession(backend.httpBaseUrl).pipe(
+      Effect.catchTags({ EnvironmentAuthInvalidError: () => Effect.void }),
+    ),
+  );
 }
 
 /** The server's pairing URL format: the token rides in the fragment, which never reaches server logs. */
-export function pairingUrl(httpBaseUrl: string, credential: string): string {
+function pairingUrl(httpBaseUrl: string, credential: string): string {
   const url = new URL(httpBaseUrl);
   url.pathname = "/pair";
   url.search = "";

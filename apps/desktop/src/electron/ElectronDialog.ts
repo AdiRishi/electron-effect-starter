@@ -5,14 +5,14 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
-export class ElectronDialogShowMessageBoxError extends Schema.TaggedError<ElectronDialogShowMessageBoxError>()(
-  "ElectronDialogShowMessageBoxError",
-  {
-    type: Schema.NullOr(Schema.Literals(["none", "info", "error", "question", "warning"])),
-    buttonCount: Schema.Number,
-    cause: Schema.Defect(),
-  },
-) {
+export class ElectronDialogShowMessageBoxError extends Schema.TaggedError<
+  ElectronDialogShowMessageBoxError,
+  { readonly brand: unique symbol }
+>()("ElectronDialogShowMessageBoxError", {
+  type: Schema.NullOr(Schema.Literals(["none", "info", "error", "question", "warning"])),
+  buttonCount: Schema.Number,
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     const type = this.type === null ? "untyped" : this.type;
     return `Failed to show the Electron ${type} message box with ${this.buttonCount} buttons.`;

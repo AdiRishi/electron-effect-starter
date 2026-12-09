@@ -84,9 +84,9 @@ const toRecord = (row: AuthSessionRow): AuthSessionRecord => {
   };
 };
 
-const toRow = (
-  record: Omit<AuthSessionRecord, "lastConnectedAt" | "revokedAt">,
-): AuthSessionRow => ({
+type NewAuthSessionRecord = Omit<AuthSessionRecord, "lastConnectedAt" | "revokedAt">;
+
+const toRow = (record: NewAuthSessionRecord): AuthSessionRow => ({
   sessionId: record.sessionId,
   subject: record.subject,
   role: record.role,
@@ -106,18 +106,20 @@ const toRow = (
 });
 
 const SessionAt = Schema.Struct({ sessionId: AuthSessionId, at: Schema.DateTimeUtcFromString });
-const ExceptAt = Schema.Struct({
-  currentSessionId: AuthSessionId,
-  at: Schema.DateTimeUtcFromString,
-});
 const At = Schema.Struct({ at: Schema.DateTimeUtcFromString });
 const SessionIdRequest = Schema.Struct({ sessionId: AuthSessionId });
 const SessionIdRow = Schema.Struct({ sessionId: AuthSessionId });
 
 export interface AuthSessionRepositoryShape {
-  readonly create: (
-    record: Omit<AuthSessionRecord, "lastConnectedAt" | "revokedAt">,
-  ) => Effect.Effect<void, PersistenceError>;
+  readonly create: (record: NewAuthSessionRecord) => Effect.Effect<void, PersistenceError>;
+  /**
+   * Revokes `replaceSessionId` and creates `record` in one transaction. True when the replaced
+   * session was still live.
+   */
+  readonly createReplacing: (
+    record: NewAuthSessionRecord,
+    replaceSessionId: AuthSessionId,
+  ) => Effect.Effect<boolean, PersistenceError>;
   readonly getById: (
     sessionId: AuthSessionId,
   ) => Effect.Effect<Option.Option<AuthSessionRecord>, PersistenceError>;
@@ -125,15 +127,11 @@ export interface AuthSessionRepositoryShape {
   readonly listActive: (
     now: DateTime.Utc,
   ) => Effect.Effect<ReadonlyArray<AuthSessionRecord>, PersistenceError>;
-  /** False when the session is missing or already revoked. */
+  /** False when the session is missing, already revoked, or expired at `revokedAt`. */
   readonly revoke: (
     sessionId: AuthSessionId,
     revokedAt: DateTime.Utc,
   ) => Effect.Effect<boolean, PersistenceError>;
-  readonly revokeAllExcept: (
-    currentSessionId: AuthSessionId,
-    revokedAt: DateTime.Utc,
-  ) => Effect.Effect<ReadonlyArray<AuthSessionId>, PersistenceError>;
   readonly setLastConnectedAt: (
     sessionId: AuthSessionId,
     at: DateTime.Utc,
@@ -206,17 +204,7 @@ const make = Effect.gen(function* () {
     Result: SessionIdRow,
     execute: ({ sessionId, at }) => sql`
       UPDATE auth_sessions SET revoked_at = ${at}
-      WHERE session_id = ${sessionId} AND revoked_at IS NULL
-      RETURNING session_id AS "sessionId"
-    `,
-  });
-
-  const revokeOthers = SqlSchema.findAll({
-    Request: ExceptAt,
-    Result: SessionIdRow,
-    execute: ({ currentSessionId, at }) => sql`
-      UPDATE auth_sessions SET revoked_at = ${at}
-      WHERE session_id <> ${currentSessionId} AND revoked_at IS NULL
+      WHERE session_id = ${sessionId} AND revoked_at IS NULL AND expires_at > ${at}
       RETURNING session_id AS "sessionId"
     `,
   });
@@ -230,6 +218,14 @@ const make = Effect.gen(function* () {
   return AuthSessionRepository.of({
     create: Effect.fn("AuthSessionRepository.create")((record) =>
       insert(toRow(record)).pipe(Effect.mapError(toPersistenceError("AuthSessions.create"))),
+    ),
+    createReplacing: Effect.fn("AuthSessionRepository.createReplacing")(
+      (record, replaceSessionId) =>
+        revokeOne({ sessionId: replaceSessionId, at: record.issuedAt }).pipe(
+          Effect.flatMap((rows) => insert(toRow(record)).pipe(Effect.as(rows.length > 0))),
+          sql.withTransaction,
+          Effect.mapError(toPersistenceError("AuthSessions.createReplacing")),
+        ),
     ),
     getById: Effect.fn("AuthSessionRepository.getById")((sessionId) =>
       findById({ sessionId }).pipe(
@@ -248,13 +244,6 @@ const make = Effect.gen(function* () {
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(toPersistenceError("AuthSessions.revoke")),
       ),
-    ),
-    revokeAllExcept: Effect.fn("AuthSessionRepository.revokeAllExcept")(
-      (currentSessionId, revokedAt) =>
-        revokeOthers({ currentSessionId, at: revokedAt }).pipe(
-          Effect.map((rows) => rows.map((row) => row.sessionId)),
-          Effect.mapError(toPersistenceError("AuthSessions.revokeAllExcept")),
-        ),
     ),
     setLastConnectedAt: Effect.fn("AuthSessionRepository.setLastConnectedAt")((sessionId, at) =>
       touch({ sessionId, at }).pipe(

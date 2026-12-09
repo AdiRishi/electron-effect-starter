@@ -3,10 +3,14 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 
-const MENU_ACTIONS: ReadonlySet<string> = new Set<DesktopMenuAction>(["new-note", "open-settings"]);
+// The sandboxed preload cannot load the contracts runtime, so the type checks this list instead.
+const MENU_ACTIONS = {
+  "new-note": true,
+  "open-settings": true,
+} as const satisfies Record<DesktopMenuAction, true>;
 
 const isMenuAction = (value: unknown): value is DesktopMenuAction =>
-  typeof value === "string" && MENU_ACTIONS.has(value);
+  typeof value === "string" && Object.hasOwn(MENU_ACTIONS, value);
 
 const subscribe = <A>(
   channel: string,
@@ -29,7 +33,8 @@ const isUpdateState = (value: unknown): value is DesktopUpdateState =>
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.GET_APP_INFO_CHANNEL),
   getLocalServerUrl: () => ipcRenderer.invoke(IpcChannels.GET_LOCAL_SERVER_URL_CHANNEL),
-  getLocalAuthToken: () => ipcRenderer.invoke(IpcChannels.GET_LOCAL_AUTH_TOKEN_CHANNEL),
+  getLocalAuthToken: (options) =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_AUTH_TOKEN_CHANNEL, options),
   openExternal: (url) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   getTheme: () => ipcRenderer.invoke(IpcChannels.GET_THEME_CHANNEL),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),

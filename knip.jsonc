@@ -1,0 +1,27 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "ignore": ["repos/**"],
+  // System tools the desktop and server shell out to.
+  "ignoreBinaries": ["chattr", "file", "hyprctl"],
+  "workspaces": {
+    ".": {},
+    "apps/desktop": {
+      // tsdown builds these as standalone bundles that boot.cjs and the packaged server load by path.
+      "entry": ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
+      // scripts/build-desktop-artifact.ts runs it with `pnpm --filter @starter/desktop exec`.
+      "ignoreDependencies": ["electron-builder"],
+      // boot.ts requires its sibling bundles from dist-electron at runtime.
+      "ignoreUnresolved": ["./compileCache.cjs", "./main.cjs"],
+    },
+    "apps/*": {},
+    "packages/*": {},
+    "scripts": {
+      // electron-builder loads the afterPack hooks by path.
+      "entry": ["*.ts", "prepare-server-compile-cache.cjs"],
+    },
+    "tooling/oxlint-plugin": {
+      // The rule tests resolve the oxlint binary through its package.json.
+      "ignoreDependencies": ["oxlint"],
+    },
+  },
+}
