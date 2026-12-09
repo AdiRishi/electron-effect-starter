@@ -15,7 +15,6 @@ import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import type { WsRpcProtocolClient } from "./protocol.ts";
-import type { RpcSession } from "./session.ts";
 
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<
   EnvironmentRpcUnavailableError,
@@ -85,12 +84,6 @@ export class EnvironmentRpcClient extends Context.Service<
       EnvironmentRpcSuccess<Tag>,
       EnvironmentRpcFailure<Tag> | EnvironmentRpcUnavailableError
     >;
-    /** Like `request`, on a session the caller already holds. */
-    readonly requestInSession: <Tag extends EnvironmentUnaryRpcTag>(
-      session: RpcSession,
-      tag: Tag,
-      input: EnvironmentRpcInput<Tag>,
-    ) => Effect.Effect<EnvironmentRpcSuccess<Tag>, EnvironmentRpcFailure<Tag>>;
     /**
      * Follows every session the supervisor publishes, so it never ends or fails.
      * A transport failure or an unreadable chunk on a live session resubscribes
@@ -124,23 +117,19 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const requestInSession = <Tag extends EnvironmentUnaryRpcTag>(
-    session: RpcSession,
-    tag: Tag,
-    input: EnvironmentRpcInput<Tag>,
-  ) => {
-    const method = session.client[tag] as (
-      input: EnvironmentRpcInput<Tag>,
-    ) => Effect.Effect<EnvironmentRpcSuccess<Tag>, EnvironmentRpcFailure<Tag>>;
-    return method(input).pipe(
-      Effect.withSpan("EnvironmentRpc.request", {
-        attributes: { "environment.id": environmentId, "rpc.method": tag },
+  const request = <Tag extends EnvironmentUnaryRpcTag>(tag: Tag, input: EnvironmentRpcInput<Tag>) =>
+    currentSession.pipe(
+      Effect.flatMap((session) => {
+        const method = session.client[tag] as (
+          input: EnvironmentRpcInput<Tag>,
+        ) => Effect.Effect<EnvironmentRpcSuccess<Tag>, EnvironmentRpcFailure<Tag>>;
+        return method(input).pipe(
+          Effect.withSpan("EnvironmentRpc.request", {
+            attributes: { "environment.id": environmentId, "rpc.method": tag },
+          }),
+        );
       }),
     );
-  };
-
-  const request = <Tag extends EnvironmentUnaryRpcTag>(tag: Tag, input: EnvironmentRpcInput<Tag>) =>
-    currentSession.pipe(Effect.flatMap((session) => requestInSession(session, tag, input)));
 
   const subscribe = <Tag extends EnvironmentStreamRpcTag>(
     tag: Tag,
@@ -230,7 +219,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return EnvironmentRpcClient.of({ request, requestInSession, subscribe });
+  return EnvironmentRpcClient.of({ request, subscribe });
 });
 
 export const layer = Layer.effect(EnvironmentRpcClient, make);

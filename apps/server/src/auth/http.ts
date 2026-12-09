@@ -5,10 +5,12 @@ import {
   EnvironmentHttpApi,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpNotFoundError,
+  EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
   type AuthBootstrapResult,
   type AuthScope,
   type EnvironmentAuthInvalidReason,
+  type EnvironmentRequestInvalidReason,
 } from "@starter/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -43,6 +45,11 @@ const currentTraceId = Effect.currentParentSpan.pipe(
 export const failEnvironmentAuthInvalid = (reason: EnvironmentAuthInvalidReason) =>
   Effect.flatMap(currentTraceId, (traceId) =>
     Effect.fail(new EnvironmentAuthInvalidError({ code: "auth_invalid", reason, traceId })),
+  );
+
+const failEnvironmentInvalidRequest = (reason: EnvironmentRequestInvalidReason) =>
+  Effect.flatMap(currentTraceId, (traceId) =>
+    Effect.fail(new EnvironmentRequestInvalidError({ code: "invalid_request", reason, traceId })),
   );
 
 const failEnvironmentScopeRequired = (requiredScope: AuthScope) =>
@@ -155,7 +162,12 @@ export const layer = HttpApiBuilder.group(
           const request = yield* HttpServerRequest.HttpServerRequest;
           const sessionMethod = payload.sessionMethod ?? "browser-session-cookie";
           const issued = yield* auth
-            .exchangeBootstrapCredential({ credential: payload.credential, sessionMethod, request })
+            .exchangeBootstrapCredential({
+              credential: payload.credential,
+              sessionMethod,
+              request,
+              ...(payload.clientLabel === undefined ? {} : { clientLabel: payload.clientLabel }),
+            })
             .pipe(
               Effect.catchTags({
                 EnvironmentAuthCredentialError: (error) => failEnvironmentAuthInvalid(error.reason),
@@ -237,6 +249,12 @@ export const layer = HttpApiBuilder.group(
         "createPairingLink",
         Effect.fn("environment.auth.createPairingLink")(function* ({ payload }) {
           const principal = yield* requireEnvironmentScope("auth:manage");
+          if (
+            payload.scopes !== undefined &&
+            (payload.scopes.length === 0 || new Set(payload.scopes).size !== payload.scopes.length)
+          ) {
+            return yield* failEnvironmentInvalidRequest("invalid_scope");
+          }
           const issued = yield* auth
             .createPairingLink({
               creatorScopes: [...principal.scopes],
@@ -258,6 +276,16 @@ export const layer = HttpApiBuilder.group(
             scopes: issued.scopes,
             expiresAt: issued.expiresAt,
           };
+        }),
+      )
+      .handle(
+        "revokePairingLink",
+        Effect.fn("environment.auth.revokePairingLink")(function* ({ payload }) {
+          yield* requireEnvironmentScope("auth:manage");
+          const revoked = yield* auth
+            .revokePairingLink(payload.id)
+            .pipe(Effect.catchTags({ EnvironmentAuthInternalError: dieInternal }));
+          return { revoked };
         }),
       );
   }),

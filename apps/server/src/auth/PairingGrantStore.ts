@@ -84,6 +84,8 @@ export interface PairingGrantStoreShape {
   readonly consume: (
     credential: string,
   ) => Effect.Effect<BootstrapGrant, BootstrapCredentialInvalidError | PairingGrantStoreError>;
+  /** False when no unspent link has this ID. */
+  readonly revoke: (id: string) => Effect.Effect<boolean, PairingGrantStoreError>;
 }
 
 export class PairingGrantStore extends Context.Service<PairingGrantStore, PairingGrantStoreShape>()(
@@ -93,7 +95,6 @@ export class PairingGrantStore extends Context.Service<PairingGrantStore, Pairin
 const DEFAULT_PAIRING_TOKEN_TTL = Duration.minutes(5);
 // Dev servers restart often and print the link long before anyone opens it.
 const DEV_STARTUP_PAIRING_TTL = Duration.hours(24);
-const SEEDED_DESKTOP_TOKEN_TTL = Duration.hours(24);
 
 // Unambiguous characters only: pairing codes are read aloud and typed on phones.
 const PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -138,14 +139,6 @@ const make = Effect.gen(function* () {
     scopes: ALL_AUTH_SCOPES,
     subject: "desktop-bootstrap",
   };
-  // A desktop that passes no rotating secret trusts its one launch token for a bounded time.
-  const seededDesktopToken =
-    config.desktopBootstrapSecret === undefined && config.desktopBootstrapToken !== undefined
-      ? {
-          token: config.desktopBootstrapToken,
-          expiresAt: DateTime.addDuration(yield* DateTime.now, SEEDED_DESKTOP_TOKEN_TTL),
-        }
-      : undefined;
 
   const issueOneTimeToken = Effect.fn("PairingGrantStore.issueOneTimeToken")(function* (
     input: Parameters<PairingGrantStoreShape["issueOneTimeToken"]>[0],
@@ -204,12 +197,6 @@ const make = Effect.gen(function* () {
     ) {
       return desktopGrant;
     }
-    if (seededDesktopToken !== undefined && credential === seededDesktopToken.token) {
-      if (DateTime.isLessThanOrEqualTo(seededDesktopToken.expiresAt, now)) {
-        return yield* new BootstrapCredentialInvalidError({ reason: "expired" });
-      }
-      return desktopGrant;
-    }
 
     // Pairing codes are case-insensitive, and people type them in groups such as XXXX-XXXX.
     const normalized = credential.replace(/[\s-]/g, "").toUpperCase();
@@ -242,11 +229,23 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const revoke = Effect.fn("PairingGrantStore.revoke")(function* (id: string) {
+    const revokedAt = yield* DateTime.now;
+    const revoked = yield* pairingLinks
+      .revoke(id, revokedAt)
+      .pipe(Effect.mapError(storeError("revoke a pairing link")));
+    if (revoked) {
+      yield* PubSub.publish(changes, { type: "pairingLinkRemoved", id });
+    }
+    return revoked;
+  });
+
   return PairingGrantStore.of({
     issueOneTimeToken,
     listActive,
     subscribeChanges: PubSub.subscribe(changes),
     consume,
+    revoke,
   });
 });
 

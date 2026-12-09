@@ -60,7 +60,6 @@ overrides:
   "@tailwindcss/vite": "catalog:"
   "@types/node": "catalog:"
   "@types/ws@^8": "catalog:"
-  dbus-next: 0.10.2
   "dbus-next>usocket": "-"
   effect: "catalog:"
   electron-updater: "catalog:"
@@ -71,8 +70,13 @@ overrides:
   "ws@^8": "catalog:"
 
 patchedDependencies:
+  app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
+  # A browser test's first tester socket can close before opening on a busy runner; the
+  # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
+  # https://github.com/vitest-dev/vitest/issues/10166
+  "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
 
 strictPeerDependencies: true
 

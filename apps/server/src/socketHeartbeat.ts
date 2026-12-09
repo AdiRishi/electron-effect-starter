@@ -5,10 +5,10 @@ import * as Socket from "effect/socket/Socket";
 
 // Reverse proxies close a socket after 60 seconds without upstream bytes
 // (nginx proxy_read_timeout, AWS ALB), and a suspended client stops pinging.
-const SOCKET_HEARTBEAT_INTERVAL = Duration.seconds(20);
+export const SOCKET_HEARTBEAT_INTERVAL = Duration.seconds(20);
 
 // RPC clients count any decoded frame as liveness and ignore unsolicited pongs.
-const SOCKET_HEARTBEAT_FRAME = '{"_tag":"Pong"}';
+export const SOCKET_HEARTBEAT_FRAME = '{"_tag":"Pong"}';
 
 const SOCKET_HEARTBEAT_INTERVAL_NANOS = Duration.toNanosUnsafe(SOCKET_HEARTBEAT_INTERVAL);
 

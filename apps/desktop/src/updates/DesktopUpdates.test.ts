@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_INSTALL_RECORD_FILE } from "@starter/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -28,6 +30,11 @@ type UpdaterListeners = {
   ]?: ElectronUpdater.ElectronUpdaterEvents[K];
 };
 
+type EmitUpdaterEvent = <K extends keyof ElectronUpdater.ElectronUpdaterEvents>(
+  eventName: K,
+  ...args: Parameters<ElectronUpdater.ElectronUpdaterEvents[K]>
+) => void;
+
 interface HarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string;
@@ -35,10 +42,14 @@ interface HarnessOptions {
   readonly appUpdateYml?: boolean;
   readonly env?: Readonly<Record<string, string>>;
   readonly installRecord?: string;
-  readonly checkForUpdates?: Effect.Effect<
-    void,
-    ElectronUpdater.ElectronUpdaterCheckForUpdatesError
-  >;
+  /** Receives the updater event emitter, since electron-updater emits a check's outcome itself. */
+  readonly checkForUpdates?: (
+    emit: EmitUpdaterEvent,
+  ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterCheckForUpdatesError>;
+  readonly downloadUpdate?: (
+    emit: EmitUpdaterEvent,
+  ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
+  readonly stopBackend?: Effect.Effect<void>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
 }
 
@@ -58,10 +69,7 @@ type HarnessServices =
 const withHarness = <A, E>(
   options: HarnessOptions,
   body: (harness: {
-    readonly emit: <K extends keyof ElectronUpdater.ElectronUpdaterEvents>(
-      eventName: K,
-      ...args: Parameters<ElectronUpdater.ElectronUpdaterEvents[K]>
-    ) => void;
+    readonly emit: EmitUpdaterEvent;
     readonly resume: () => void;
     readonly checkCount: () => number;
     readonly steps: ReadonlyArray<string>;
@@ -110,6 +118,11 @@ const withHarness = <A, E>(
     let resumeListener: (() => void) | undefined;
     let checks = 0;
     const steps: Array<string> = [];
+    const emit: EmitUpdaterEvent = (eventName, ...args) => {
+      const listener = listeners[eventName];
+      assert.isDefined(listener, `no ${eventName} listener`);
+      Reflect.apply(listener, undefined, args);
+    };
 
     const electronUpdater = Layer.mock(ElectronUpdater.ElectronUpdater, {
       setFeedURL: () => Effect.void,
@@ -119,8 +132,8 @@ const withHarness = <A, E>(
       setAllowDowngrade: () => Effect.void,
       checkForUpdates: Effect.sync(() => {
         checks += 1;
-      }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
-      downloadUpdate: Effect.void,
+      }).pipe(Effect.andThen(options.checkForUpdates?.(emit) ?? Effect.void)),
+      downloadUpdate: Effect.suspend(() => options.downloadUpdate?.(emit) ?? Effect.void),
       quitAndInstall: () =>
         Effect.sync(() => void steps.push("quitAndInstall")).pipe(
           Effect.andThen(options.quitAndInstall ?? Effect.void),
@@ -132,7 +145,10 @@ const withHarness = <A, E>(
     });
     const backend = Layer.mock(DesktopBackendManager.DesktopBackendManager, {
       start: Effect.sync(() => void steps.push("backend.start")),
-      stop: () => Effect.sync(() => void steps.push("backend.stop")),
+      stop: () =>
+        Effect.sync(() => void steps.push("backend.stop")).pipe(
+          Effect.andThen(options.stopBackend ?? Effect.void),
+        ),
       snapshot: Effect.succeed({
         desiredRunning: true,
         ready: true,
@@ -164,15 +180,6 @@ const withHarness = <A, E>(
       // DesktopUpdates reads DesktopConfig itself, so the provider stays in its context too.
       Layer.provideMerge(config),
     );
-
-    const emit = <K extends keyof ElectronUpdater.ElectronUpdaterEvents>(
-      eventName: K,
-      ...args: Parameters<ElectronUpdater.ElectronUpdaterEvents[K]>
-    ) => {
-      const listener = listeners[eventName];
-      assert.isDefined(listener, `no ${eventName} listener`);
-      Reflect.apply(listener, undefined, args);
-    };
 
     return yield* body({
       emit,
@@ -230,15 +237,16 @@ describe("DesktopUpdates", () => {
     let online = true;
     return withHarness(
       {
-        checkForUpdates: Effect.suspend(() =>
-          online
-            ? Effect.void
-            : Effect.fail(
-                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-                  cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
-                }),
-              ),
-        ),
+        checkForUpdates: () =>
+          Effect.suspend(() =>
+            online
+              ? Effect.void
+              : Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+                  }),
+                ),
+          ),
       },
       (harness) =>
         Effect.gen(function* () {
@@ -383,6 +391,163 @@ describe("DesktopUpdates", () => {
             "The update to 1.2.4 did not install.",
           );
         }),
+    ),
+  );
+
+  it.effect.each([
+    { action: "download", offer: "update-available", found: "1.2.5", accepted: true },
+    { action: "install", offer: "update-downloaded", found: "1.2.5", accepted: false },
+  ] as const)(
+    "a $action waiting out a refresh check acts on what it found ($found)",
+    ({ action, offer, found, accepted }) =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const releaseCheck = yield* Deferred.make<void>();
+        yield* withHarness(
+          {
+            checkForUpdates: (emit) =>
+              Deferred.succeed(checkStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCheck)),
+                // electron-updater emits the check's outcome before its promise resolves.
+                Effect.andThen(Effect.sync(() => emit("update-available", { version: found }))),
+              ),
+          },
+          (harness) =>
+            Effect.gen(function* () {
+              const updates = yield* DesktopUpdates.DesktopUpdates;
+              yield* updates.configure;
+              harness.emit(offer, { version: "1.2.4" });
+              yield* flushCallbacks;
+
+              const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+              yield* Deferred.await(checkStarted);
+              const actionFiber = yield* updates[action].pipe(Effect.forkScoped);
+              yield* flushCallbacks;
+
+              yield* Deferred.succeed(releaseCheck, undefined);
+              yield* Fiber.join(checkFiber);
+              yield* Fiber.join(actionFiber);
+              const state = yield* updates.getState;
+              assert.strictEqual(state.availableVersion, found);
+              if (accepted) assert.strictEqual(state.status, "downloading");
+              else assert.deepStrictEqual(harness.steps, []);
+            }),
+        );
+      }),
+  );
+
+  it.effect("downloads the newest release published since the last check", () => {
+    // electron-updater downloads the release its last checkForUpdates found.
+    let published = "1.2.4";
+    let lastChecked: string | undefined;
+    return withHarness(
+      {
+        checkForUpdates: (emit) =>
+          Effect.sync(() => {
+            lastChecked = published;
+            emit("update-available", { version: published });
+          }),
+        downloadUpdate: (emit) =>
+          Effect.sync(() => emit("update-downloaded", { version: lastChecked })),
+      },
+      () =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* flushCallbacks;
+          assert.strictEqual((yield* updates.getState).availableVersion, "1.2.4");
+
+          published = "1.2.5";
+          yield* updates.download;
+          yield* flushCallbacks;
+          assert.strictEqual((yield* updates.getState).downloadedVersion, "1.2.5");
+        }),
+    );
+  });
+
+  it.effect("recovers download state after an unexpected setup failure", () =>
+    withHarness(
+      { downloadUpdate: () => Effect.die(new Error("download setup failed")) },
+      (harness) =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const failedState = yield* updates.download;
+          assert.strictEqual(failedState.status, "available");
+          assert.strictEqual(failedState.errorContext, "download");
+          assert.strictEqual(
+            failedState.message,
+            "Desktop update download action failed unexpectedly.",
+          );
+          assert.isTrue(failedState.canRetry);
+
+          const checksBefore = harness.checkCount();
+          yield* updates.check("menu");
+          assert.strictEqual(harness.checkCount(), checksBefore + 1);
+        }),
+    ),
+  );
+
+  it.effect("clears quitting state after an unexpected install setup failure", () =>
+    withHarness({ stopBackend: Effect.die(new Error("backend stop failed")) }, (harness) =>
+      Effect.gen(function* () {
+        const desktopState = yield* DesktopState.DesktopState;
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const failedState = yield* updates.install;
+        assert.isFalse(yield* Ref.get(desktopState.quitting));
+        assert.strictEqual(failedState.status, "downloaded");
+        assert.strictEqual(failedState.errorContext, "install");
+        assert.strictEqual(
+          failedState.message,
+          "Desktop update install action failed unexpectedly.",
+        );
+
+        const checksBefore = harness.checkCount();
+        yield* updates.check("menu");
+        assert.strictEqual(harness.checkCount(), checksBefore + 1);
+      }),
+    ),
+  );
+
+  it.effect("removes URLs, credentials, response bodies, and headers from updater errors", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const reportedMessage = (cause: unknown) =>
+          Effect.gen(function* () {
+            harness.emit("error", cause);
+            yield* flushCallbacks;
+            return (yield* updates.getState).message ?? "";
+          });
+        const messages = [
+          "Cannot download https://user:url-secret@example.com/update?token=query-secret, status 403",
+          "Request failed: Bearer bearer-secret",
+          "Request failed: Basic basic-secret",
+          "Request failed: Authorization: Bearer header-secret",
+          "Request failed: Cookie=session-secret",
+          "Request failed: api_key=\"key-secret\" password='password-secret' access_token=token-secret",
+          '404 Not Found\n{"body":"body-secret"}\nHeaders: cookie=header-secret',
+          "Request failed\rHeaders: cookie=header-secret",
+        ];
+
+        for (const message of messages) {
+          const summary = yield* reportedMessage(new Error(message));
+          assert.notInclude(summary, "secret");
+          assert.notInclude(summary, "https://");
+          assert.notInclude(summary, "Headers:");
+        }
+        assert.strictEqual(yield* reportedMessage("404 Not Found\nbody-secret"), "404 Not Found");
+      }),
     ),
   );
 });

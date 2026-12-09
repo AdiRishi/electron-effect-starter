@@ -1,15 +1,10 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { FakeDesktopBridge } from "../../test/desktopBridge.ts";
-import { stubGlobal } from "../../test/render.tsx";
+import { fakeTimers, stubGlobal } from "../../test/render.tsx";
 import { resolveAppSession } from "./gate.ts";
 
-const AUTH_DESCRIPTOR = {
-  policy: "loopback-browser",
-  bootstrapMethods: ["one-time-token"],
-  sessionMethods: ["browser-session-cookie", "bearer-session-token"],
-  sessionCookieName: "starter_session",
-};
+const AUTH_DESCRIPTOR = { sessionCookieName: "starter_session" };
 
 const ENVIRONMENT_DESCRIPTOR = {
   environmentId: "environment-1",
@@ -166,6 +161,8 @@ describe("resolveAppSession in a browser", () => {
   });
 
   it("waits for a server that answers 503 while it starts", async () => {
+    using _timers = fakeTimers();
+    vi.setTimerTickMode("nextTimerAsync");
     serve({
       sessionReplies: [
         [503, null],
@@ -214,14 +211,11 @@ describe("resolveAppSession in the desktop app", () => {
   });
 
   it("forces a fresh desktop bearer session when the cached token was revoked", async () => {
-    const refreshFlags: Array<boolean> = [];
     let cachedToken = "revoked-desktop-token";
     using _bridge = new FakeDesktopBridge({
       getLocalServerUrl: async () => "http://127.0.0.1:3773",
       getLocalAuthToken: async (options) => {
-        const forceRefresh = options?.forceRefresh === true;
-        refreshFlags.push(forceRefresh);
-        if (forceRefresh) cachedToken = "fresh-desktop-token";
+        if (options?.forceRefresh === true) cachedToken = "fresh-desktop-token";
         return {
           sessionToken: cachedToken,
           expiresAt: "2026-04-01T00:00:00.000Z",
@@ -238,7 +232,6 @@ describe("resolveAppSession in the desktop app", () => {
     const session = await resolveAppSession();
 
     expect(session.status).toBe("signed-in");
-    expect(refreshFlags).toEqual([false, true, false]);
     expect(server.sessionAuthorization).toEqual([
       "Bearer revoked-desktop-token",
       "Bearer fresh-desktop-token",

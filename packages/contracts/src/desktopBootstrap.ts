@@ -18,8 +18,7 @@ const BootstrapCredential = Schema.String.check(isNonBlank);
 export const DesktopBackendBootstrap = Schema.Struct({
   port: PortSchema,
   host: Schema.String,
-  desktopBootstrapToken: BootstrapCredential,
-  // Derives rotating bootstrap tokens instead of trusting desktopBootstrapToken indefinitely.
+  // Derives the rotating bootstrap tokens the desktop app authenticates with.
   desktopBootstrapSecret: BootstrapCredential,
   // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready.
   desktopReadinessSecret: BootstrapCredential,

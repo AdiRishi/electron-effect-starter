@@ -14,38 +14,14 @@ import {
   serializeUpdateManifest,
 } from "./lib/update-manifest.ts";
 
-type UpdateManifestPlatform = "mac" | "win";
-
-const PLATFORM_LABELS = { mac: "macOS", win: "Windows" } as const satisfies Record<
-  UpdateManifestPlatform,
-  string
->;
-
 /**
- * electron-builder names the macOS feed `latest-mac.yml` for every arch, and the Windows feed
- * `latest.yml`. Release jobs suffix the colliding copies (`latest-mac-x64.yml`,
- * `latest-win-<arch>.yml`) so both survive the artifact upload. Linux feeds already carry the
- * arch in their names and pass through untouched.
+ * electron-builder names the macOS feed `latest-mac.yml` for every arch. The release job suffixes
+ * the x64 copy (`latest-mac-x64.yml`) so both survive the artifact upload. Linux feeds carry the
+ * arch in their names, and Windows builds one arch, so their feeds pass through untouched.
  */
-const MERGES = [
-  {
-    platform: "mac",
-    primary: "latest-mac.yml",
-    secondary: "latest-mac-x64.yml",
-    output: "latest-mac.yml",
-  },
-  {
-    platform: "win",
-    primary: "latest-win-x64.yml",
-    secondary: "latest-win-arm64.yml",
-    output: "latest.yml",
-  },
-] as const satisfies ReadonlyArray<{
-  readonly platform: UpdateManifestPlatform;
-  readonly primary: string;
-  readonly secondary: string;
-  readonly output: string;
-}>;
+const MAC_MANIFEST = "latest-mac.yml";
+const MAC_X64_MANIFEST = "latest-mac-x64.yml";
+const MAC_LABEL = "macOS";
 
 export class UpdateManifestPlanError extends Schema.TaggedError<
   UpdateManifestPlanError,
@@ -59,48 +35,21 @@ export class UpdateManifestPlanError extends Schema.TaggedError<
   }
 }
 
-/** A release without both architectures of a platform, such as an unsigned macOS one, has nothing to merge. */
-const planUpdateManifestMerges = Effect.fn("planUpdateManifestMerges")(function* (
+/** A release without both macOS architectures, such as an unsigned one, has nothing to merge. */
+const hasMacManifestPair = Effect.fn("hasMacManifestPair")(function* (
   releaseAssetsDir: string,
   fileNames: ReadonlyArray<string>,
 ) {
-  const present = new Set(fileNames);
-  const plans: Array<(typeof MERGES)[number]> = [];
-  for (const merge of MERGES) {
-    const hasPrimary = present.has(merge.primary);
-    const hasSecondary = present.has(merge.secondary);
-    if (!hasPrimary && !hasSecondary) continue;
-    if (!hasPrimary || !hasSecondary) {
-      return yield* new UpdateManifestPlanError({
-        releaseAssetsDir,
-        detail: `the ${PLATFORM_LABELS[merge.platform]} feed is missing ${hasPrimary ? merge.secondary : merge.primary}.`,
-      });
-    }
-    plans.push(merge);
+  const hasPrimary = fileNames.includes(MAC_MANIFEST);
+  const hasSecondary = fileNames.includes(MAC_X64_MANIFEST);
+  if (!hasPrimary && !hasSecondary) return false;
+  if (!hasPrimary || !hasSecondary) {
+    return yield* new UpdateManifestPlanError({
+      releaseAssetsDir,
+      detail: `the ${MAC_LABEL} feed is missing ${hasPrimary ? MAC_X64_MANIFEST : MAC_MANIFEST}.`,
+    });
   }
-  return plans;
-});
-
-const mergeUpdateManifestFiles = Effect.fn("mergeUpdateManifestFiles")(function* (input: {
-  readonly platform: UpdateManifestPlatform;
-  readonly primaryPath: string;
-  readonly secondaryPath: string;
-  readonly outputPath: string;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const label = PLATFORM_LABELS[input.platform];
-  const primary = yield* parseUpdateManifest(
-    yield* fs.readFileString(input.primaryPath),
-    input.primaryPath,
-    label,
-  );
-  const secondary = yield* parseUpdateManifest(
-    yield* fs.readFileString(input.secondaryPath),
-    input.secondaryPath,
-    label,
-  );
-  const merged = yield* mergeUpdateManifests(primary, secondary, label);
-  yield* fs.writeFileString(input.outputPath, serializeUpdateManifest(merged));
+  return true;
 });
 
 export const mergeReleaseUpdateManifests = Effect.fn("mergeReleaseUpdateManifests")(function* (
@@ -109,30 +58,26 @@ export const mergeReleaseUpdateManifests = Effect.fn("mergeReleaseUpdateManifest
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const releaseAssetsDir = path.resolve(releaseAssetsDirArg);
-  const plans = yield* planUpdateManifestMerges(
-    releaseAssetsDir,
-    yield* fs.readDirectory(releaseAssetsDir),
-  );
+  if (!(yield* hasMacManifestPair(releaseAssetsDir, yield* fs.readDirectory(releaseAssetsDir)))) {
+    return;
+  }
 
-  yield* Effect.forEach(
-    plans,
-    Effect.fnUntraced(function* (plan) {
-      const primaryPath = path.join(releaseAssetsDir, plan.primary);
-      const secondaryPath = path.join(releaseAssetsDir, plan.secondary);
-      const outputPath = path.join(releaseAssetsDir, plan.output);
-      yield* mergeUpdateManifestFiles({
-        platform: plan.platform,
-        primaryPath,
-        secondaryPath,
-        outputPath,
-      });
-      for (const consumed of [primaryPath, secondaryPath]) {
-        if (consumed !== outputPath) yield* fs.remove(consumed);
-      }
-      yield* Effect.logInfo(`[merge-update-manifests] ${plan.output}`);
-    }),
-    { discard: true },
+  const primaryPath = path.join(releaseAssetsDir, MAC_MANIFEST);
+  const secondaryPath = path.join(releaseAssetsDir, MAC_X64_MANIFEST);
+  const primary = yield* parseUpdateManifest(
+    yield* fs.readFileString(primaryPath),
+    primaryPath,
+    MAC_LABEL,
   );
+  const secondary = yield* parseUpdateManifest(
+    yield* fs.readFileString(secondaryPath),
+    secondaryPath,
+    MAC_LABEL,
+  );
+  const merged = yield* mergeUpdateManifests(primary, secondary, MAC_LABEL);
+  yield* fs.writeFileString(primaryPath, serializeUpdateManifest(merged));
+  yield* fs.remove(secondaryPath);
+  yield* Effect.logInfo(`[merge-update-manifests] ${MAC_MANIFEST}`);
 });
 
 const mergeUpdateManifestsCommand = Command.make(
@@ -144,9 +89,7 @@ const mergeUpdateManifestsCommand = Command.make(
   },
   ({ releaseAssetsDir }) => mergeReleaseUpdateManifests(releaseAssetsDir),
 ).pipe(
-  Command.withDescription(
-    "Merge per-architecture macOS and Windows updater manifests into one feed per platform.",
-  ),
+  Command.withDescription("Merge the per-architecture macOS updater manifests into one feed."),
 );
 
 if (import.meta.main) {

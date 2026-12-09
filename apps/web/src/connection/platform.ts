@@ -38,11 +38,6 @@ const wakeupsLayer = Wakeups.layer({
         Stream.filter(isVisible),
         Stream.as<Wakeups.ConnectionWakeup>("application-active"),
       ),
-      // A window left visible beside another app never fires visibilitychange when refocused.
-      Stream.fromEventListener(window, "focus").pipe(
-        Stream.filter(isVisible),
-        Stream.as<Wakeups.ConnectionWakeup>("application-focused"),
-      ),
       networkTypeChanges(navigator.connection),
     ],
     { concurrency: "unbounded" },

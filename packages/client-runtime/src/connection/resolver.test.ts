@@ -114,9 +114,6 @@ describe("ConnectionResolver", () => {
 
       expect(refreshes()).toBe(1);
       expect(server.ticketRequests).toEqual(["Bearer expired", "Bearer fresh"]);
-      expect(Option.map(Option.fromNullOr(prepared.bearerToken), Redacted.value)).toEqual(
-        Option.some("fresh"),
-      );
       const socketUrl = new URL(prepared.socketUrl);
       expect(socketUrl.pathname).toBe("/ws");
       expect(socketUrl.searchParams.get("wsTicket")).toBe("ticket-for-fresh");

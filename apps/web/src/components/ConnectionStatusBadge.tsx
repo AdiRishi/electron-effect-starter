@@ -30,32 +30,41 @@ function connectionTone(state: SupervisorConnectionState): ConnectionTone {
     case "connecting":
       return state.generation === 0 ? "connecting" : "reconnecting";
     case "backoff":
-    case "offline":
       return "reconnecting";
   }
 }
 
-type ConnectionAction = "retry" | "sign-in" | null;
+type ConnectionAction = "retry" | "sign-in" | "reload" | null;
 
-/** The desktop app renews its own session, but a browser needs a new sign-in link. */
+/**
+ * The desktop app renews its own session and ships its renderer with its server. A browser
+ * needs a new sign-in link once its session is rejected, and a reload to load the web build
+ * a server speaking another protocol now serves.
+ */
 function connectionAction(state: SupervisorConnectionState, desktop: boolean): ConnectionAction {
   switch (state.phase) {
-    case "blocked":
-      return !desktop &&
-        state.lastFailure?._tag === "ConnectionBlockedError" &&
-        state.lastFailure.reason === "authentication"
-        ? "sign-in"
-        : "retry";
+    case "blocked": {
+      const reason =
+        state.lastFailure?._tag === "ConnectionBlockedError" ? state.lastFailure.reason : null;
+      if (desktop) return "retry";
+      if (reason === "authentication") return "sign-in";
+      if (reason === "unsupported") return "reload";
+      return "retry";
+    }
     case "backoff":
-    case "offline":
       return "retry";
     default:
       return null;
   }
 }
 
-export function ConnectionStatusBadge(props: { readonly client: ClientEnvironment }) {
-  const state = useAtomValue(props.client.context.connectionStateAtom);
+export function ConnectionStatusBadge(props: {
+  readonly client: Pick<
+    ClientEnvironment,
+    "backend" | "connectionStateAtom" | "retryConnectionAtom"
+  >;
+}) {
+  const state = useAtomValue(props.client.connectionStateAtom);
   const retryConnection = useAtomSet(props.client.retryConnectionAtom);
   const tone = connectionTone(state);
   const action = connectionAction(state, props.client.backend.desktop);
@@ -78,6 +87,11 @@ export function ConnectionStatusBadge(props: { readonly client: ClientEnvironmen
         // A full load runs the auth gate again, which finds the session gone and shows sign-in.
         <Button data-variant="solid" onClick={() => window.location.assign("/pair")}>
           Sign in again
+        </Button>
+      )}
+      {action === "reload" && (
+        <Button data-variant="solid" onClick={() => window.location.reload()}>
+          Reload
         </Button>
       )}
     </div>

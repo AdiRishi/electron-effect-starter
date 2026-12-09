@@ -89,3 +89,17 @@ export const revokeAuthSession = Effect.fn("AuthSession.revokeSession")(function
     client.auth.revokeSession({ headers: bearerHeaders(token), payload: { sessionId } }),
   ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));
 });
+
+/** Revokes an unspent pairing link. Needs the `auth:manage` scope. */
+export const revokePairingLink = Effect.fn("AuthSession.revokePairingLink")(function* (
+  httpBaseUrl: string,
+  id: string,
+) {
+  const client = yield* makeEnvironmentHttpClient(httpBaseUrl);
+  const token = yield* currentBearerToken;
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(httpBaseUrl, AUTH_HTTP_PATHS.revokePairingLink),
+    DEFAULT_ENVIRONMENT_HTTP_TIMEOUT_MS,
+    client.auth.revokePairingLink({ headers: bearerHeaders(token), payload: { id } }),
+  ).pipe(Effect.provideService(FetchHttpClient.RequestInit, authRequestInit(token)));
+});

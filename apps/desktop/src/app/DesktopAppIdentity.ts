@@ -20,7 +20,7 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
 
   const configure = Effect.gen(function* () {
-    yield* electronApp.setName(environment.displayName);
+    yield* electronApp.setName(DesktopEnvironment.resolveAppName(environment.isDevelopment));
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,

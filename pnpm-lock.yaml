@@ -266,7 +266,6 @@ overrides:
   '@tailwindcss/vite': 4.3.3
   '@types/node': 24.12.4
   '@types/ws@^8': 8.18.2
-  dbus-next: 0.10.2
   dbus-next>usocket: '-'
   effect: 4.2.1
   electron-updater: 6.8.9
@@ -277,6 +276,8 @@ overrides:
   ws@^8: 8.22.0
 
 patchedDependencies:
+  '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
+  app-builder-lib@26.16.1: eafad3c46bcc8c8fb1f651eeea26c44de331b59cd112b29fd82db35ae36bb3e0
   dbus-next@0.10.2: 9c9d04e2d268a358384d1ffdb0c6396930e85b429c9df0b36ee52ec101248632
   electron-updater@6.8.9: ac8b7b303242ae4c40917b128118341dc5d5ecc41357ec88fa4bffbdaa1a50da
 
@@ -4595,7 +4596,7 @@ snapshots:
 
   '@vitest/browser-playwright@5.1.2(playwright@1.64.1)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))(vitest@5.1.2)':
     dependencies:
-      '@vitest/browser': 5.1.2(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))(vitest@5.1.2)
+      '@vitest/browser': 5.1.2(patch_hash=92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))(vitest@5.1.2)
       '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))
       playwright: 1.64.1
       tinyrainbow: 3.2.1
@@ -4606,7 +4607,7 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.2(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(patch_hash=92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36)(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
       '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@24.12.4)(jiti@2.7.0)(yaml@2.9.0))
@@ -4729,7 +4730,7 @@ snapshots:
 
   ansis@4.5.0: {}
 
-  app-builder-lib@26.16.1(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0):
+  app-builder-lib@26.16.1(patch_hash=eafad3c46bcc8c8fb1f651eeea26c44de331b59cd112b29fd82db35ae36bb3e0)(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0):
     dependencies:
       '@electron/asar': 3.4.1
       '@electron/fuses': 1.8.0
@@ -5010,7 +5011,7 @@ snapshots:
 
   dmg-builder@26.16.1(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0):
     dependencies:
-      app-builder-lib: 26.16.1(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
+      app-builder-lib: 26.16.1(patch_hash=eafad3c46bcc8c8fb1f651eeea26c44de331b59cd112b29fd82db35ae36bb3e0)(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
       builder-util: 26.16.0(supports-color@7.2.0)
       fs-extra: 10.1.0
       js-yaml: 4.3.3
@@ -5048,7 +5049,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.16.1(dmg-builder@26.16.1)(supports-color@7.2.0):
     dependencies:
-      app-builder-lib: 26.16.1(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
+      app-builder-lib: 26.16.1(patch_hash=eafad3c46bcc8c8fb1f651eeea26c44de331b59cd112b29fd82db35ae36bb3e0)(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
       builder-util: 26.16.0(supports-color@7.2.0)
       electron-winstaller: 5.4.0(supports-color@7.2.0)
     transitivePeerDependencies:
@@ -5057,7 +5058,7 @@ snapshots:
 
   electron-builder@26.16.1(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0):
     dependencies:
-      app-builder-lib: 26.16.1(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
+      app-builder-lib: 26.16.1(patch_hash=eafad3c46bcc8c8fb1f651eeea26c44de331b59cd112b29fd82db35ae36bb3e0)(dmg-builder@26.16.1)(electron-builder-squirrel-windows@26.16.1)(supports-color@7.2.0)
       builder-util: 26.16.0(supports-color@7.2.0)
       builder-util-runtime: 9.7.0(supports-color@7.2.0)
       chalk: 4.1.2

@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vitest";
 
 const displays = vi.hoisted(() => ({
@@ -52,9 +53,25 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
   const windowListeners = new Map<string, Listener>();
   const webContentsListeners = new Map<string, Listener>();
   const sent: Array<readonly [string, unknown]> = [];
+  const loadedUrls: Array<string> = [];
   const handlers: {
     windowOpen?: (details: { readonly url: string }) => { readonly action: string };
+    permission?: (
+      contents: unknown,
+      permission: string,
+      callback: (permissionGranted: boolean) => void,
+    ) => void;
   } = {};
+  const emitWindow = (eventName: string) => {
+    const listener = windowListeners.get(eventName);
+    assert.isDefined(listener, `no ${eventName} listener`);
+    Reflect.apply(listener, undefined, []);
+  };
+  const emitWebContents = (eventName: string, ...args: ReadonlyArray<unknown>) => {
+    const listener = webContentsListeners.get(eventName);
+    assert.isDefined(listener, `no ${eventName} listener`);
+    Reflect.apply(listener, undefined, args);
+  };
 
   const webContents = {
     on: (eventName: string, listener: Listener) =>
@@ -64,7 +81,11 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
     setWindowOpenHandler: (handler: (details: { readonly url: string }) => { action: string }) => {
       handlers.windowOpen = handler;
     },
-    session: { setPermissionRequestHandler: () => undefined },
+    session: {
+      setPermissionRequestHandler: (handler: NonNullable<typeof handlers.permission>) => {
+        handlers.permission = handler;
+      },
+    },
     getURL: () => applicationUrl,
     isLoadingMainFrame: () => false,
     send: (channel: string, payload: unknown) => void sent.push([channel, payload]),
@@ -81,18 +102,21 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
     getNormalBounds: () => state.normalBounds,
     on: (eventName: string, listener: Listener) => void windowListeners.set(eventName, listener),
     once: (eventName: string, listener: Listener) => void windowListeners.set(eventName, listener),
-    loadURL: () => Promise.resolve(),
-    maximize: () => undefined,
+    loadURL: (url: string) => {
+      loadedUrls.push(url);
+      return Promise.resolve();
+    },
+    maximize: () => {
+      state.maximized = true;
+      state.bounds = displays.bounds[0] ?? state.bounds;
+      emitWindow("maximize");
+      emitWindow("resize");
+    },
     setTitle: () => undefined,
     setBackgroundColor: () => undefined,
   };
   // The fake implements only the BrowserWindow members DesktopWindow touches.
   const window = fake as unknown as Electron.BrowserWindow;
-  const emitWindow = (eventName: string) => {
-    const listener = windowListeners.get(eventName);
-    assert.isDefined(listener, `no ${eventName} listener`);
-    Reflect.apply(listener, undefined, []);
-  };
   const navigate = (url: string) => {
     const listener = webContentsListeners.get("will-navigate");
     assert.isDefined(listener, "no will-navigate listener");
@@ -101,7 +125,7 @@ function makeFakeBrowserWindow(initial: Partial<FakeWindowState> = {}) {
     Reflect.apply(listener, undefined, [event, url]);
     return prevented;
   };
-  return { window, state, sent, handlers, emitWindow, navigate };
+  return { window, state, sent, loadedUrls, handlers, emitWindow, emitWebContents, navigate };
 }
 
 const layerTest = (input: {
@@ -109,6 +133,7 @@ const layerTest = (input: {
   readonly createdCount?: Ref.Ref<number>;
   readonly openedExternal?: Array<unknown>;
   readonly settings?: DesktopAppSettings.DesktopSettings;
+  readonly onReveal?: (window: Electron.BrowserWindow) => void;
 }) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -122,7 +147,7 @@ const layerTest = (input: {
         currentMainOrFirst: Ref.get(mainWindow),
         setMain: (window) => Ref.set(mainWindow, Option.some(window)),
         clearMain: () => Ref.set(mainWindow, Option.none()),
-        reveal: () => Effect.void,
+        reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
         destroyAll: Effect.void,
       });
       return DesktopWindow.layer.pipe(
@@ -306,6 +331,220 @@ describe("DesktopWindow", () => {
           "https://example.com/popup",
         ]);
       }).pipe(Effect.provide(layerTest({ window: fake.window, openedExternal })));
+    }),
+  );
+
+  it.effect.each(["renderer", "backend"] as const)(
+    "reveals the painted boot shell when %s becomes ready first",
+    (first) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createdCount = yield* Ref.make(0);
+        const reveal = vi.fn();
+        const painted = Promise.withResolvers<void>();
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          yield* windows.ensureMain;
+          assert.equal(fake.loadedUrls.length, 1);
+          yield* windows.activate;
+          yield* windows.dispatchMenuAction("open-settings");
+          assert.equal(reveal.mock.calls.length, 0);
+          if (first === "backend") {
+            yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+            assert.equal(reveal.mock.calls.length, 0);
+          }
+          fake.emitWindow("ready-to-show");
+          yield* Effect.promise(() => painted.promise);
+          assert.equal(reveal.mock.calls.length, 1);
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          assert.equal(yield* Ref.get(createdCount), 1);
+          assert.equal(reveal.mock.calls.length, 1);
+          yield* windows.activate;
+          assert.equal(reveal.mock.calls.length, 2);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: fake.window,
+              createdCount,
+              onReveal: () => {
+                reveal();
+                painted.resolve();
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("preserves unrestorable bounds until the user changes the window", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        fake.emitWindow("close");
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepStrictEqual((yield* settings.get).mainWindowBounds, {
+          x: 2040,
+          y: 80,
+          width: 1320,
+          height: 880,
+        });
+
+        fake.state.bounds = { x: 80, y: 60, width: 1280, height: 840 };
+        fake.emitWindow("move");
+        yield* TestClock.adjust(500);
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepStrictEqual((yield* settings.get).mainWindowBounds, {
+          x: 80,
+          y: 60,
+          width: 1280,
+          height: 840,
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            settings: {
+              mainWindowBounds: { x: 2040, y: 80, width: 1320, height: 880 },
+              mainWindowMaximized: false,
+              themePreference: "system",
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("keeps unrestorable bounds when the app maximizes the window at startup", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const savedBounds = { x: 2040, y: 80, width: 1320, height: 880 };
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        fake.emitWindow("ready-to-show");
+        yield* Effect.yieldNow;
+        assert.isTrue(fake.state.maximized);
+        yield* TestClock.adjust(500);
+        fake.emitWindow("close");
+        yield* Effect.promise(() => Promise.resolve());
+
+        const saved = yield* settings.get;
+        assert.deepStrictEqual(saved.mainWindowBounds, savedBounds);
+        assert.isTrue(saved.mainWindowMaximized);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            settings: {
+              mainWindowBounds: savedBounds,
+              mainWindowMaximized: true,
+              themePreference: "system",
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "persists bounds on the display a maximized window was moved to (1920 x 1080, normal on display 1)",
+    () =>
+      Effect.gen(function* () {
+        const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+        const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+        const connectedDisplays = displays.bounds;
+        displays.bounds = [displayOne, displayTwo];
+        const fake = makeFakeBrowserWindow({
+          maximized: true,
+          bounds: displayTwo,
+          normalBounds: { x: 220, y: 140, width: 1380, height: 920 },
+        });
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          fake.emitWindow("move");
+          yield* TestClock.adjust(500);
+          yield* Effect.promise(() => Promise.resolve());
+
+          const saved = yield* settings.get;
+          const persisted = saved.mainWindowBounds;
+          assert.isNotNull(persisted, "maximized window bounds were not persisted");
+          const persistedDisplay = [displayOne, displayTwo].findIndex(
+            (display) =>
+              persisted.x >= display.x &&
+              persisted.y >= display.y &&
+              persisted.x + persisted.width <= display.x + display.width &&
+              persisted.y + persisted.height <= display.y + display.height,
+          );
+          assert.equal(
+            persistedDisplay,
+            1,
+            `window maximized on display 2 persisted bounds ${JSON.stringify(persisted)}, which restore on display ${persistedDisplay + 1}`,
+          );
+          assert.isTrue(saved.mainWindowMaximized);
+        }).pipe(
+          Effect.provide(layerTest({ window: fake.window })),
+          Effect.ensuring(Effect.sync(() => (displays.bounds = connectedDisplays))),
+        );
+      }),
+  );
+
+  it.effect(
+    "brings the window back after the renderer dies more often than the reload budget",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          for (let crash = 1; crash <= 4; crash++) {
+            const loadsBefore = fake.loadedUrls.length;
+            fake.emitWebContents(
+              "render-process-gone",
+              {},
+              { reason: "oom", exitCode: -536870904 },
+            );
+            yield* TestClock.adjust(crash < 4 ? 1_000 : 60_000);
+            yield* Effect.promise(() => Promise.resolve());
+            assert.isAbove(
+              fake.loadedUrls.length,
+              loadsBefore,
+              `window shows nothing after renderer crash ${crash}`,
+            );
+          }
+        }).pipe(Effect.provide(layerTest({ window: fake.window })));
+      }),
+  );
+
+  it.effect("grants only the renderer's allowed permissions", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const answerPermission = fake.handlers.permission;
+        assert.isDefined(answerPermission);
+        const answers = ["clipboard-sanitized-write", "notifications", "openExternal"].map(
+          (permission) => {
+            let granted: boolean | undefined;
+            answerPermission(fake.window.webContents, permission, (answer) => {
+              granted = answer;
+            });
+            return granted;
+          },
+        );
+        assert.deepStrictEqual(answers, [true, false, false]);
+      }).pipe(Effect.provide(layerTest({ window: fake.window })));
     }),
   );
 });

@@ -14,6 +14,8 @@ import {
   AuthBootstrapResult,
   AuthCreatePairingLinkInput,
   AuthPairingLinkResult,
+  AuthPairingLinkRevokeResult,
+  AuthRevokePairingLinkInput,
   AuthScope,
   AuthSessionMethod,
   AuthSessionRole,
@@ -33,17 +35,42 @@ export const AUTH_HTTP_PATHS = {
   logout: "/api/auth/logout",
   revokeSession: "/api/auth/sessions/revoke",
   pairingLinks: "/api/auth/pairing-links",
+  revokePairingLink: "/api/auth/pairing-links/revoke",
 } as const;
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),
 });
 
+export const EnvironmentRequestInvalidReason = Schema.Literals(["invalid_scope"]);
+export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
+
 export const EnvironmentAuthInvalidReason = Schema.Literals([
   "missing_credential",
   "invalid_credential",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
+
+export class EnvironmentRequestInvalidError extends Schema.TaggedError<
+  EnvironmentRequestInvalidError,
+  { readonly brand: unique symbol }
+>()(
+  "EnvironmentRequestInvalidError",
+  {
+    code: Schema.Literal("invalid_request"),
+    reason: EnvironmentRequestInvalidReason,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 400 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentRequestInvalidError)(this, { status: 400 });
+  }
+
+  override get message(): string {
+    return `The environment rejected the request (${this.reason}).`;
+  }
+}
 
 export class EnvironmentAuthInvalidError extends Schema.TaggedError<
   EnvironmentAuthInvalidError,
@@ -184,6 +211,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       payload: AuthCreatePairingLinkInput,
       success: AuthPairingLinkResult,
+      error: [EnvironmentScopeRequiredError, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("revokePairingLink", AUTH_HTTP_PATHS.revokePairingLink, {
+      headers: OptionalBearerHeaders,
+      payload: AuthRevokePairingLinkInput,
+      success: AuthPairingLinkRevokeResult,
       error: [EnvironmentScopeRequiredError],
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}

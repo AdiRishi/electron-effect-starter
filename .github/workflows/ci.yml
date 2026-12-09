@@ -5,12 +5,15 @@ on:
     branches:
       - main
   pull_request:
+  # The release workflow runs these checks before it builds anything.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A called workflow takes the caller's github.workflow, so a release's checks never share CI's group.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

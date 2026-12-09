@@ -60,25 +60,42 @@ const readOrCreateEnvironmentId = Effect.fn("ServerEnvironment.readOrCreateEnvir
       ),
       Effect.mapError(fail),
     );
+    const persist = Effect.fn("ServerEnvironment.persistEnvironmentId")(
+      function* (value: string, mode: "create" | "recover") {
+        const destinationPath =
+          mode === "recover" ? `${environmentIdPath}.recovery` : environmentIdPath;
+        const tempPath = yield* fs.makeTempFileScoped({
+          directory: stateDir,
+          prefix: ".environment-id-",
+        });
+        yield* fs.writeFileString(tempPath, `${value}\n`);
+        // Publish the completed file without replacing an ID another process created first.
+        yield* fs.link(tempPath, destinationPath).pipe(
+          Effect.catchIf(
+            (cause) => cause.reason._tag === "AlreadyExists",
+            () => Effect.void,
+          ),
+        );
+        if (mode === "recover") {
+          // Keep the recovery ID so delayed initializers also publish the same winner.
+          yield* fs.remove(tempPath);
+          yield* fs.copyFile(destinationPath, tempPath);
+          yield* fs.rename(tempPath, environmentIdPath);
+        }
+      },
+      Effect.scoped,
+      Effect.mapError(fail),
+    );
     const persisted = yield* read;
     if (Option.isSome(persisted)) return persisted.value;
 
     const generated = yield* random.uuidV4().pipe(Effect.mapError(fail));
-    yield* Effect.gen(function* () {
-      const tempPath = yield* fs.makeTempFileScoped({
-        directory: stateDir,
-        prefix: ".environment-id-",
-      });
-      yield* fs.writeFileString(tempPath, `${generated}\n`);
-      // Publish the completed file without replacing an ID another process created first.
-      yield* fs.link(tempPath, environmentIdPath).pipe(
-        Effect.catchIf(
-          (cause) => cause.reason._tag === "AlreadyExists",
-          () => Effect.void,
-        ),
-      );
-    }).pipe(Effect.scoped, Effect.mapError(fail));
-    const winner = yield* read;
+    yield* persist(generated, "create");
+    let winner = yield* read;
+    if (Option.isNone(winner)) {
+      yield* persist(generated, "recover");
+      winner = yield* read;
+    }
     if (Option.isSome(winner)) return winner.value;
     return yield* fail("The environment ID file is empty or invalid.");
   },

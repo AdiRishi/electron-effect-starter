@@ -30,6 +30,7 @@ type CreateAuthPairingLinkInput = Omit<AuthPairingLinkRecord, "consumedAt" | "re
 const CredentialAt = Schema.Struct({ credential: Schema.String, at: Schema.DateTimeUtcFromString });
 const At = Schema.Struct({ at: Schema.DateTimeUtcFromString });
 const CredentialRequest = Schema.Struct({ credential: Schema.String });
+const IdAt = Schema.Struct({ id: Schema.String, at: Schema.DateTimeUtcFromString });
 
 export interface AuthPairingLinkRepositoryShape {
   readonly create: (input: CreateAuthPairingLinkInput) => Effect.Effect<void, PersistenceError>;
@@ -44,6 +45,11 @@ export interface AuthPairingLinkRepositoryShape {
   readonly listActive: (
     now: DateTime.Utc,
   ) => Effect.Effect<ReadonlyArray<AuthPairingLinkRecord>, PersistenceError>;
+  /** False when the link is missing, already revoked, or consumed. */
+  readonly revoke: (
+    id: string,
+    revokedAt: DateTime.Utc,
+  ) => Effect.Effect<boolean, PersistenceError>;
 }
 
 export class AuthPairingLinkRepository extends Context.Service<
@@ -112,6 +118,18 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const revokeUnspent = SqlSchema.findAll({
+    Request: IdAt,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ id, at }) => sql`
+      UPDATE auth_pairing_links SET revoked_at = ${at}
+      WHERE id = ${id}
+        AND revoked_at IS NULL
+        AND consumed_at IS NULL
+      RETURNING id AS "id"
+    `,
+  });
+
   return AuthPairingLinkRepository.of({
     create: Effect.fn("AuthPairingLinkRepository.create")((input) =>
       insert({ ...input, consumedAt: null, revokedAt: null }).pipe(
@@ -131,6 +149,12 @@ const make = Effect.gen(function* () {
     listActive: Effect.fn("AuthPairingLinkRepository.listActive")((now) =>
       findActive({ at: now }).pipe(
         Effect.mapError(toPersistenceError("AuthPairingLinks.listActive")),
+      ),
+    ),
+    revoke: Effect.fn("AuthPairingLinkRepository.revoke")((id, revokedAt) =>
+      revokeUnspent({ id, at: revokedAt }).pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(toPersistenceError("AuthPairingLinks.revoke")),
       ),
     ),
   });

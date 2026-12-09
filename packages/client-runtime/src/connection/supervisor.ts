@@ -28,7 +28,6 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   type NetworkStatus,
-  type PreparedConnection,
   type PrimaryConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -154,24 +153,6 @@ function availableState(intent: SupervisorIntent, generation: number): Superviso
   };
 }
 
-function offlineState(
-  intent: SupervisorIntent,
-  generation: number,
-  attempt: number,
-  lastFailure: ConnectionAttemptError | null,
-): SupervisorConnectionState {
-  return {
-    desired: true,
-    network: intent.network,
-    phase: "offline",
-    stage: null,
-    attempt,
-    generation,
-    lastFailure,
-    retryAt: null,
-  };
-}
-
 function connectingState(
   intent: SupervisorIntent,
   generation: number,
@@ -221,7 +202,6 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly target: PrimaryConnectionTarget;
     readonly state: SubscriptionRef.SubscriptionRef<SupervisorConnectionState>;
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
-    readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
     readonly retryNow: Effect.Effect<void>;
@@ -249,12 +229,11 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const hostname = new URL(target.httpBaseUrl).hostname;
   const nearby = answersQuickly(hostname);
-  // A loopback host needs no network, so the device reporting offline (often
-  // wrongly) never parks it. The report still probes its live session, like
-  // any other network change.
-  const parksWhenOffline = !isLocalLoopbackHost(hostname);
+  // The primary environment served this client or runs beside it on loopback,
+  // so the device reporting offline (often wrongly) never parks it. The report
+  // still probes its live session, like any other network change.
   const targetNetwork = (network: NetworkStatus): NetworkStatus =>
-    network === "offline" && !parksWhenOffline ? "unknown" : network;
+    network === "offline" ? "unknown" : network;
   const initialIntent: SupervisorIntent = {
     desired: options?.initiallyDesired ?? false,
     network: targetNetwork(yield* connectivity.status),
@@ -266,17 +245,11 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
-      : initialIntent.network === "offline"
-        ? offlineState(initialIntent, 0, 0, null)
-        : connectingState(initialIntent, 0, 1, null),
+      : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
-  const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
 
-  const clearLease = Effect.all(
-    [setLease(session, Option.none()), setLease(prepared, Option.none())],
-    { discard: true },
-  );
+  const clearLease = setLease(session, Option.none());
   const setState = (next: SupervisorConnectionState) =>
     setIfChanged(state, next, sameConnectionState);
   const signal = (next: SupervisorSignal) => Queue.offer(signals, next).pipe(Effect.asVoid);
@@ -309,14 +282,13 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
-    if ("prepared" in progress) yield* setLease(prepared, Option.some(progress.prepared));
     yield* setState(
       connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure, progress.stage),
     );
   });
 
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
-    // A loopback attempt keeps running through an offline report, so the
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* () {
+    // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
     for (;;) {
@@ -330,9 +302,7 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (yield* Ref.get(resetRetryState)) return false;
           break;
         case "NetworkChanged":
-          if (parksWhenOffline) {
-            if (next.network === "offline" && !ignoreOffline) return false;
-          } else if (next.network === "offline") {
+          if (next.network === "offline") {
             deviceOffline = true;
           } else if (deviceOffline) {
             return true;
@@ -351,8 +321,6 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         return CONNECTION_PROBE_TIMEOUT;
       case "network-changed":
         return nearby ? QUICK_CONNECTION_PROBE_TIMEOUT : CONNECTION_PROBE_TIMEOUT;
-      case "application-focused":
-        return undefined;
     }
   };
 
@@ -415,7 +383,8 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   // Returning to the app, an explicit retry, and the network reporting offline
   // all probe the live session instead of replacing it, so a healthy socket is
-  // not torn down. Resolves `true` when the socket must be replaced at once.
+  // not torn down (the offline report is often wrong, for example for a
+  // loopback server). Resolves `true` when the socket must be replaced at once.
   const monitorConnectedLease = Effect.fnUntraced(function* (
     lease: ConnectionDriver.ConnectionLease,
   ) {
@@ -553,9 +522,7 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
-    ignoreOffline: boolean,
   ) {
-    yield* setLease(prepared, Option.none());
     const synchronized = yield* Ref.make(0);
     const establishment = yield* Effect.raceAllFirst([
       Effect.exit(
@@ -565,7 +532,7 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ),
         ),
       ).pipe(Effect.map((exit): EstablishmentEvent => ({ _tag: "Completed", exit }))),
-      waitForEstablishmentInterrupt(ignoreOffline).pipe(
+      waitForEstablishmentInterrupt().pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({ _tag: "Interrupted", resetRetry })),
       ),
       // Setup has its own budget, and a socket that reached synchronizing
@@ -611,7 +578,7 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const lease = establishment.exit.value;
     const currentIntent = yield* Ref.get(intent);
-    if (!currentIntent.desired || (currentIntent.network === "offline" && !ignoreOffline)) {
+    if (!currentIntent.desired) {
       return {
         _tag: "Interrupted",
         established: false,
@@ -622,7 +589,6 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
-    yield* setLease(prepared, Option.some(lease.prepared));
     yield* setLease(session, Option.some(lease.session));
     yield* setState({
       desired: true,
@@ -688,21 +654,13 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* waitForSignal;
         continue;
       }
-      // The platform's offline report can stay wrong after the network is back,
-      // so an explicit retry still tries instead of waiting for it to change.
-      if (currentIntent.network === "offline" && !retryRequested) {
-        yield* clearLease;
-        yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
-        if (yield* waitForSignal) failureCount = 0;
-        continue;
-      }
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, retryRequested).pipe(
+          runAttempt(attempt, nextGeneration, latestFailure).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -756,9 +714,6 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // still counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
       failureCount += 1;
-      // The loop waits out an offline report before it tries again, so a
-      // backoff would only delay that wait.
-      if ((yield* Ref.get(intent)).network === "offline") continue;
       const delayMs = firstLoss
         ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
         : retryDelayMs(failureCount - 1, yield* Random.next);
@@ -820,10 +775,7 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
   yield* keepRunning(
     "wakeup-listener",
-    wakeups.changes.pipe(
-      Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
-      Stream.runForEach((reason) => signal({ _tag: "Wakeup", reason })),
-    ),
+    wakeups.changes.pipe(Stream.runForEach((reason) => signal({ _tag: "Wakeup", reason }))),
   );
   // A restarted loop has forgotten its retry ladder, so it waits out the
   // ladder's ceiling unless a signal cuts the wait short.
@@ -835,18 +787,16 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* setState(
           !currentIntent.desired
             ? availableState(currentIntent, generation)
-            : currentIntent.network === "offline"
-              ? offlineState(currentIntent, generation, 1, unexpectedFailure(target))
-              : {
-                  desired: true,
-                  network: currentIntent.network,
-                  phase: "backoff",
-                  stage: null,
-                  attempt: 1,
-                  generation,
-                  lastFailure: unexpectedFailure(target),
-                  retryAt: (yield* Clock.currentTimeMillis) + RETRY_MAX_DELAY_MS,
-                },
+            : {
+                desired: true,
+                network: currentIntent.network,
+                phase: "backoff",
+                stage: null,
+                attempt: 1,
+                generation,
+                lastFailure: unexpectedFailure(target),
+                retryAt: (yield* Clock.currentTimeMillis) + RETRY_MAX_DELAY_MS,
+              },
         );
         yield* waitForRetrySignal(RETRY_MAX_DELAY_MS);
       }),
@@ -872,7 +822,6 @@ const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target,
     state,
     session,
-    prepared,
     connect,
     disconnect,
     retryNow,

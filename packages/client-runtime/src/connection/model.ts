@@ -1,5 +1,4 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@starter/contracts";
-import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 export class PrimaryConnectionTarget extends Schema.TaggedClass<
@@ -63,18 +62,11 @@ export interface PreparedConnection {
   readonly httpBaseUrl: string;
   /** Carries a short-lived `wsTicket`, so it is never logged or reused across attempts. */
   readonly socketUrl: string;
-  readonly bearerToken: Redacted.Redacted<string> | null;
   readonly target: PrimaryConnectionTarget;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
 
-export type ConnectionPhase =
-  | "available"
-  | "offline"
-  | "connecting"
-  | "backoff"
-  | "connected"
-  | "blocked";
+export type ConnectionPhase = "available" | "connecting" | "backoff" | "connected" | "blocked";
 
 export type ConnectionStage = "preparing" | "opening" | "synchronizing";
 

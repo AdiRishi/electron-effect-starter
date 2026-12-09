@@ -12,7 +12,6 @@ const decodeRuntimeState = Schema.decodeUnknownSync(RuntimeStateJson);
 const bootstrap = {
   port: 4310,
   host: "127.0.0.1",
-  desktopBootstrapToken: "token",
   desktopBootstrapSecret: "secret",
   desktopReadinessSecret: "readiness",
   stateDir: "/home/user/.starter",
@@ -33,7 +32,7 @@ describe("DesktopBackendBootstrap", () => {
     );
   });
 
-  it.each(["desktopBootstrapToken", "desktopBootstrapSecret", "desktopReadinessSecret"] as const)(
+  it.each(["desktopBootstrapSecret", "desktopReadinessSecret"] as const)(
     "rejects an empty or blank %s",
     (field) => {
       for (const value of ["", "   "]) {

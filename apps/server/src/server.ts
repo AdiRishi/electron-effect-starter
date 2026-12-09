@@ -106,7 +106,10 @@ const layerRoutes = Layer.mergeAll(
   ServerHttp.layerDesktopReadinessProofRoute,
   Ws.layer,
   ServerHttp.layerStaticAndDevRoute,
-).pipe(Layer.provide(ServerHttp.layerBrowserApiCors));
+).pipe(
+  Layer.provide(ServerHttp.layerBrowserApiCors),
+  Layer.provide(ServerHttp.layerHttpCompression),
+);
 
 export const layerServer = Layer.unwrap(
   Effect.gen(function* () {

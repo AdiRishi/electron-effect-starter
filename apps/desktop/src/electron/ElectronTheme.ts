@@ -37,7 +37,7 @@ type WatchSystemColorScheme = (onChange: (scheme: LinuxColorScheme) => void) => 
   readonly stop: () => void;
 };
 
-const makeWith = Effect.fn("ElectronTheme.make")(function* (
+export const makeWith = Effect.fn("ElectronTheme.make")(function* (
   watchSystemColorScheme: WatchSystemColorScheme | undefined,
 ) {
   let source: DesktopThemePreference = Electron.nativeTheme.themeSource;

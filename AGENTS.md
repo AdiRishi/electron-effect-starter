@@ -11,7 +11,7 @@ Desktop and browser starter built on Effect 4, Electron 45, React 19, TypeScript
 - `packages/shared`: Subpath-only runtime utilities (`HostProcess`, `Net`, `nodeSqliteClient`, `logging`, `atomicWrite`, `devProxy`, bootstrap tokens, frame splitting, test setup helpers). No root barrel.
 - `packages/client-runtime`: Shared connection supervisor, WebSocket RPC session and client, auth handshake, and Effect atom factories. Subpath-only exports.
 - `tooling/oxlint-plugin`: Custom Oxlint rules for Effect, React Compiler, and deterministic tests.
-- `scripts`: Effect CLI scripts for dev orchestration, desktop artifact builds, update manifests, mock updates, and syncing vendored reference repos.
+- `scripts`: Effect CLI scripts for dev orchestration, desktop artifact builds, release version alignment, update manifest merging, release smoke checks, mock updates, the one-time project rename, and syncing vendored reference repos. `linux-after-pack.ts` and `prepare-server-compile-cache.cjs` are electron-builder `afterPack` hooks, not CLI scripts.
 - `repos/effect`: Read-only vendored Effect v4 source via git subtree. Never edit or import from `repos/effect`. Run `pnpm sync:repos` to update.
 
 ## Conventions

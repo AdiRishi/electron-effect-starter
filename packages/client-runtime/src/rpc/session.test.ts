@@ -1,4 +1,9 @@
-import { type NotesStreamEvent, ServerConfig, WS_METHODS } from "@starter/contracts";
+import {
+  type NotesStreamEvent,
+  ServerConfig,
+  STARTER_PROTOCOL_VERSION,
+  WS_METHODS,
+} from "@starter/contracts";
 import { DEFAULT_SOCKET_ACK_WINDOW, splitSocketFrame } from "@starter/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -123,11 +128,14 @@ const awaitRequest = Effect.fn("TestRpcSessionFactory.awaitRequest")(function* (
   }
 });
 
-const configSnapshotFrame = (requestId: string | number) =>
+const configSnapshotFrame = (
+  requestId: string | number,
+  config: unknown = encodeServerConfig(SERVER_CONFIG),
+) =>
   encodeJson({
     _tag: "Chunk",
     requestId,
-    values: [{ version: 1, type: "snapshot", config: encodeServerConfig(SERVER_CONFIG) }],
+    values: [{ version: 1, type: "snapshot", config }],
   });
 
 const connectReady = Effect.fn("TestRpcSessionFactory.connectReady")(function* (
@@ -155,7 +163,7 @@ describe("RpcSessionFactory", () => {
       const ready = yield* Effect.forkChild(session.ready);
       const socket = yield* Queue.take(sockets);
       expect(socket.url).toBe(
-        `${PREPARED.socketUrl}&frameParts=1&ackWindow=${DEFAULT_SOCKET_ACK_WINDOW}`,
+        `${PREPARED.socketUrl}&protocolVersion=${STARTER_PROTOCOL_VERSION}&frameParts=1&ackWindow=${DEFAULT_SOCKET_ACK_WINDOW}`,
       );
       socket.open();
 
@@ -171,6 +179,52 @@ describe("RpcSessionFactory", () => {
       yield* Fiber.join(ready);
       expect(yield* session.initialConfig).toEqual(SERVER_CONFIG);
     }),
+  );
+
+  it.effect("sends the client's protocol version on the socket URL", () =>
+    Effect.gen(function* () {
+      const { socket } = yield* connectReady();
+
+      expect(new URL(socket.url).searchParams.get("protocolVersion")).toBe(
+        String(STARTER_PROTOCOL_VERSION),
+      );
+    }),
+  );
+
+  it.effect.each([
+    {
+      established: false,
+      closedWith: { _tag: "ConnectionBlockedError", reason: "unsupported" },
+    },
+    {
+      established: true,
+      closedWith: { _tag: "ConnectionTransientError", reason: "remote-unavailable" },
+    },
+  ])(
+    "ends the session when config fails to decode, after readiness=$established",
+    ({ established, closedWith }) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const ready = yield* session.ready.pipe(Effect.exit, Effect.forkChild);
+        const socket = yield* Queue.take(sockets);
+        socket.open();
+        const request = yield* awaitRequest(socket, 0);
+        const unreadable = { ...encodeServerConfig(SERVER_CONFIG), version: 42 };
+        if (established) {
+          socket.serverMessage(configSnapshotFrame(request.id));
+          yield* Fiber.join(ready);
+          socket.serverMessage(configSnapshotFrame(request.id, unreadable));
+        } else {
+          socket.serverMessage(configSnapshotFrame(request.id, unreadable));
+          expect(yield* Fiber.join(ready)).toMatchObject({
+            _tag: "Failure",
+            cause: { reasons: [{ _tag: "Fail", error: { reason: "unsupported" } }] },
+          });
+        }
+
+        expect(yield* Effect.flip(session.closed)).toMatchObject(closedWith);
+      }),
   );
 
   it.effect("fails readiness with the disconnect when the socket closes before its config", () =>
@@ -314,6 +368,102 @@ describe("RpcSessionFactory", () => {
       }
 
       expect(ackCounts).toEqual([0, 0, 0, 1, 1, 1, 1, 2]);
+    }),
+  );
+
+  it.effect("counts every inbound frame, including ones that answer no request", () =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady();
+      const before = yield* session.inboundFrames;
+
+      socket.serverMessage(SERVER_PONG);
+
+      expect(yield* session.inboundFrames).toBe(before + 1);
+    }),
+  );
+
+  it.effect("awaits a reply from a request until the next inbound frame", () =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady();
+      expect(yield* session.awaitingReply).toBe(false);
+
+      yield* Effect.forkChild(session.probe);
+      yield* awaitRequest(socket, 1);
+      expect(yield* session.awaitingReply).toBe(true);
+
+      socket.serverMessage(SERVER_PONG);
+      expect(yield* session.awaitingReply).toBe(false);
+    }),
+  );
+
+  it.effect("ends a stream at once when its socket closes", () =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady();
+      // Like the supervisor: the closed session interrupts its streams, and a
+      // stream interrupt must not wait for a socket that is gone.
+      const ended = yield* Effect.forkChild(
+        Effect.raceFirst(
+          Effect.flip(session.closed),
+          session.client[WS_METHODS.notesSubscribe]({}).pipe(
+            Stream.runDrain,
+            Effect.andThen(Effect.never),
+          ),
+        ),
+      );
+      yield* awaitRequest(socket, 1);
+      socket.close(1006);
+      yield* TestClock.adjust("999 millis");
+
+      expect(ended.pollUnsafe()).toBeDefined();
+      // A request made after the close still fails instead of waiting forever.
+      const lateProbe = yield* Effect.forkChild(session.probe);
+      yield* TestClock.adjust("999 millis");
+      expect(lateProbe.pollUnsafe()?._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("closes the session when the server interrupts the config stream", () =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady();
+
+      const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+      const request = yield* awaitRequest(socket, 0);
+      socket.serverMessage(
+        encodeJson({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: null }] },
+        }),
+      );
+
+      expect(yield* Fiber.join(closedFiber)).toMatchObject({
+        reason: "remote-unavailable",
+        detail: "Test environment config subscription ended.",
+      });
+    }),
+  );
+
+  it.effect("rejects a server config for a different environment", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(Effect.flip(session.ready));
+      const socket = yield* Queue.take(sockets);
+      socket.open();
+      const request = yield* awaitRequest(socket, 0);
+      const encoded = encodeServerConfig(SERVER_CONFIG);
+      socket.serverMessage(
+        configSnapshotFrame(request.id, {
+          ...encoded,
+          environment: { ...encoded.environment, environmentId: "environment-2" },
+        }),
+      );
+
+      const error = yield* Fiber.join(readyFiber);
+      expect(error).toMatchObject({
+        reason: "configuration",
+        message: "Expected environment environment-1, but the server is environment environment-2.",
+      });
     }),
   );
 });

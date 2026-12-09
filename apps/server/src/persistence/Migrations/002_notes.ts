@@ -5,7 +5,7 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   yield* sql`
-    CREATE TABLE IF NOT EXISTS notes (
+    CREATE TABLE notes (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
@@ -15,6 +15,5 @@ export default Effect.gen(function* () {
     )
   `;
   // Matches the list order, id included, so listing never sorts.
-  yield* sql`DROP INDEX IF EXISTS idx_notes_order`;
   yield* sql`CREATE INDEX idx_notes_order ON notes(pinned DESC, updated_at DESC, id DESC)`;
 });

@@ -30,6 +30,9 @@ const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
 const RENDERER_RECOVERY_WINDOW_MS = 60_000;
 // Chromium net errors a dev server produces while it starts: refused, reset, aborted, timed out.
 const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -9, -102, -105, -106, -118]);
+// A product adds the permissions its renderer uses. Everything else is denied, including
+// openExternal, which Chromium would otherwise grant to hand a navigation to an OS protocol handler.
+const RENDERER_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write"]);
 
 type DesktopWindowRuntimeServices =
   | DesktopEnvironment.DesktopEnvironment
@@ -157,6 +160,18 @@ function readDisplayBoundsOrEmpty(): ReadonlyArray<DisplayBounds> {
   }
 }
 
+function windowBoundsEqual(
+  left: DesktopAppSettings.DesktopWindowBounds,
+  right: DesktopAppSettings.DesktopWindowBounds,
+): boolean {
+  return (
+    left.x === right.x &&
+    left.y === right.y &&
+    left.width === right.width &&
+    left.height === right.height
+  );
+}
+
 function getIconOption(
   iconPaths: DesktopAssets.DesktopIconPaths,
   platform: NodeJS.Platform,
@@ -184,6 +199,10 @@ const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
+  const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+  const revealMain = Effect.fn("DesktopWindow.revealMain")((window: Electron.BrowserWindow) =>
+    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+  );
   const applicationUrl = getDesktopUrl(environment.isDevelopment);
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
 
@@ -261,6 +280,7 @@ const make = Effect.gen(function* () {
       return Option.none();
     }
 
+    pendingMainReveals.set(window, Effect.void);
     let boundsPersistFiber: Fiber.Fiber<void> | undefined;
     // Defaults replaced unrestorable bounds; keep the saved ones until the user moves the window.
     let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
@@ -291,6 +311,10 @@ const make = Effect.gen(function* () {
         persistableBounds === null ? null : { bounds: persistableBounds, isMaximized };
       return lastPersistableState;
     };
+    const fallbackWindowBounds = boundsPersistenceEnabled
+      ? null
+      : (readPersistableState()?.bounds ?? null);
+    const fallbackWindowMaximized = persistedSettings.mainWindowMaximized;
     const persistCurrentBounds = Effect.suspend(() => {
       const state = boundsPersistenceEnabled ? readPersistableState() : null;
       return state === null
@@ -309,6 +333,16 @@ const make = Effect.gen(function* () {
       runFork(Fiber.interrupt(fiber));
     };
     const scheduleBoundsPersist = () => {
+      const state = readPersistableState();
+      if (
+        !boundsPersistenceEnabled &&
+        (state === null ||
+          (fallbackWindowBounds !== null &&
+            windowBoundsEqual(state.bounds, fallbackWindowBounds) &&
+            state.isMaximized === fallbackWindowMaximized))
+      ) {
+        return;
+      }
       boundsPersistenceEnabled = true;
       cancelScheduledPersist();
       boundsPersistFiber = runFork(
@@ -329,9 +363,8 @@ const make = Effect.gen(function* () {
       }
       return { action: "deny" };
     });
-    // Deny browser permissions by default so links cannot invoke OS handlers and the renderer stays least-privilege.
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission === "clipboard-sanitized-write"),
+      callback(RENDERER_PERMISSIONS.has(permission)),
     );
     window.webContents.on("will-navigate", (event, url) => {
       if (isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url })) return;
@@ -462,19 +495,28 @@ const make = Effect.gen(function* () {
       );
     });
 
+    let rendererReady = false;
+    let firstRevealComplete = false;
+    const revealWhenReady = Effect.gen(function* () {
+      if (
+        !rendererReady ||
+        firstRevealComplete ||
+        window.isDestroyed() ||
+        (yield* Ref.get(desktopState.quitting))
+      )
+        return;
+      firstRevealComplete = true;
+      pendingMainReveals.delete(window);
+      window.webContents.setBackgroundThrottling(true);
+      if (persistedSettings.mainWindowMaximized) window.maximize();
+      yield* electronWindow.reveal(window);
+    });
+    pendingMainReveals.set(window, revealWhenReady);
     // Linux compositors may never emit ready-to-show for a hidden window, so the first load reveals it too.
-    let revealed = false;
     const revealOnce = () => {
-      if (revealed) return;
-      revealed = true;
-      runFork(
-        Effect.gen(function* () {
-          if (window.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
-          window.webContents.setBackgroundThrottling(true);
-          if (persistedSettings.mainWindowMaximized) window.maximize();
-          yield* electronWindow.reveal(window);
-        }),
-      );
+      if (rendererReady) return;
+      rendererReady = true;
+      void runPromise(revealWhenReady);
     };
     window.once("ready-to-show", revealOnce);
     if (environment.platform === "linux") {
@@ -514,7 +556,7 @@ const make = Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
       const existingWindow = yield* electronWindow.currentMainOrFirst;
       if (Option.isSome(existingWindow)) {
-        yield* electronWindow.reveal(existingWindow.value);
+        yield* revealMain(existingWindow.value);
         return;
       }
       if (!(yield* Ref.get(desktopState.backendStarted))) return;
@@ -534,7 +576,7 @@ const make = Effect.gen(function* () {
       const target = window.value;
       const dispatch = Effect.sync(() => {
         if (!target.isDestroyed()) target.webContents.send(MENU_ACTION_CHANNEL, action);
-      }).pipe(Effect.andThen(electronWindow.reveal(target)));
+      }).pipe(Effect.andThen(revealMain(target)));
       if (target.webContents.isLoadingMainFrame()) {
         target.webContents.once("did-finish-load", () => void runPromise(dispatch));
         return;

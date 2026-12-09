@@ -43,3 +43,10 @@ export const ExecutablePath = Context.Reference<string>(
     defaultValue: () => process.execPath,
   },
 );
+
+export const Arguments = Context.Reference<ReadonlyArray<string>>(
+  "@starter/shared/HostProcess/Arguments",
+  {
+    defaultValue: () => process.argv,
+  },
+);

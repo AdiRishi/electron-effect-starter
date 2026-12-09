@@ -5,6 +5,7 @@ import {
   type AuthScopes,
   type AuthSessionId,
   type AuthSessionMethod,
+  type AuthSessionRole,
   type AuthSessionStatus,
   type ServerAuthDescriptor,
   WS_TICKET_QUERY_PARAM,
@@ -59,6 +60,10 @@ class EnvironmentAuthScopeError extends Schema.TaggedError<
 /** Clients that only read and write app data; owners also manage access. */
 export const DEFAULT_CLIENT_SCOPES: AuthScopes = ["app:read", "app:write"];
 
+/** A pairing link that grants `auth:manage` signs in an owner. */
+export const pairingLinkRole = (scopes: AuthScopes): AuthSessionRole =>
+  scopes.includes("auth:manage") ? "owner" : "client";
+
 const STARTUP_PAIRING_SUBJECT = "startup-pairing";
 const PAIRING_LINK_SUBJECT = "pairing-link";
 const BEARER_PREFIX = /^Bearer\s+/i;
@@ -78,6 +83,8 @@ export interface EnvironmentAuthShape {
     readonly credential: string;
     readonly sessionMethod: AuthSessionMethod;
     readonly request: HttpServerRequest.HttpServerRequest;
+    /** The client's own name for itself; a label on the pairing link takes precedence. */
+    readonly clientLabel?: string;
   }) => Effect.Effect<
     SessionStore.IssuedSession,
     EnvironmentAuthCredentialError | EnvironmentAuthInternalError
@@ -110,6 +117,8 @@ export interface EnvironmentAuthShape {
   readonly revokeSession: (
     sessionId: AuthSessionId,
   ) => Effect.Effect<boolean, EnvironmentAuthInternalError>;
+  /** False when no unspent link has this ID. */
+  readonly revokePairingLink: (id: string) => Effect.Effect<boolean, EnvironmentAuthInternalError>;
   readonly streamAccess: (
     currentSessionId: AuthSessionId,
   ) => Stream.Stream<AuthAccessStreamEvent, AuthAccessStreamError>;
@@ -266,14 +275,19 @@ const make = Effect.gen(function* () {
         input.request,
         grant.method === "desktop-bootstrap" ? "desktop" : "web",
       );
+      const label = grant.label ?? input.clientLabel;
       return yield* sessions
         .issue({
           subject: grant.subject,
           role: grant.role,
           method: input.sessionMethod,
           scopes: grant.scopes,
-          client: grant.label === undefined ? client : { ...client, label: grant.label },
+          client: label === undefined ? client : { ...client, label },
           ...(replaceSessionId === undefined ? {} : { replaceSessionId }),
+          // Desktop restarts forget the previous bearer token. Replace
+          // its session, including stale entries left by earlier launches.
+          replaceActiveForSubjectAndMethod:
+            grant.method === "desktop-bootstrap" && input.sessionMethod === "bearer-session-token",
         })
         .pipe(Effect.mapError(internalError("issue a session")));
     },
@@ -318,7 +332,7 @@ const make = Effect.gen(function* () {
     }
     return yield* grants
       .issueOneTimeToken({
-        role: "client",
+        role: pairingLinkRole(scopes),
         scopes,
         subject: PAIRING_LINK_SUBJECT,
         ...(input.label === undefined ? {} : { label: input.label }),
@@ -346,6 +360,10 @@ const make = Effect.gen(function* () {
     return yield* sessions
       .revoke(sessionId)
       .pipe(Effect.mapError(internalError("revoke a session")));
+  });
+
+  const revokePairingLink = Effect.fn("EnvironmentAuth.revokePairingLink")(function* (id: string) {
+    return yield* grants.revoke(id).pipe(Effect.mapError(internalError("revoke a pairing link")));
   });
 
   const streamAccess = (currentSessionId: AuthSessionId) =>
@@ -420,6 +438,7 @@ const make = Effect.gen(function* () {
     createPairingLink,
     issueStartupPairingUrl,
     revokeSession,
+    revokePairingLink,
     streamAccess,
   });
 });

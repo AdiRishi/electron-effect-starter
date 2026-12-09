@@ -38,6 +38,15 @@ export const layerApiBodyLimit = HttpRouter.middleware(
   Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
 ).layer;
 
+export const layerHttpCompression = HttpRouter.middleware(
+  HttpMiddleware.compression({
+    algorithms: ["zstd", "br", "gzip", "deflate"],
+    levels: { zstd: 5, br: 5, gzip: 6 },
+    minSize: 512,
+  }),
+  { global: true },
+);
+
 function withVaryOrigin(
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse {

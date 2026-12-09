@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const DesktopUpdateStatus = Schema.Literals([
   "disabled",
@@ -37,15 +37,6 @@ export const DesktopLocalAuthBootstrapResult = Schema.Struct({
   expiresAt: IsoDateTime,
 });
 export type DesktopLocalAuthBootstrapResult = typeof DesktopLocalAuthBootstrapResult.Type;
-
-export const DesktopWindowBounds = Schema.Struct({
-  x: Schema.Int,
-  y: Schema.Int,
-  width: PositiveInt,
-  height: PositiveInt,
-  maximized: Schema.Boolean,
-});
-export type DesktopWindowBounds = typeof DesktopWindowBounds.Type;
 
 export const DesktopAppInfo = Schema.Struct({
   name: TrimmedNonEmptyString,

@@ -3,7 +3,9 @@ import {
   NoteNotFoundError,
   type CreateNoteInput,
   type Note,
+  type NotesStreamDeletedEvent,
   type NotesStreamEvent,
+  type NotesStreamUpsertedEvent,
   type UpdateNoteInput,
 } from "@starter/contracts";
 import * as Context from "effect/Context";
@@ -21,13 +23,18 @@ import type { PersistenceError } from "../persistence/Errors.ts";
 import * as Notes from "../persistence/Notes.ts";
 import { rpcInitialItems } from "../rpcInitialItems.ts";
 
+/** Each write returns the change event it published, so a client can match it to the stream. */
 export interface NotesServiceShape {
   readonly list: Effect.Effect<ReadonlyArray<Note>, PersistenceError>;
-  readonly create: (input: CreateNoteInput) => Effect.Effect<Note, PersistenceError>;
+  readonly create: (
+    input: CreateNoteInput,
+  ) => Effect.Effect<NotesStreamUpsertedEvent, PersistenceError>;
   readonly update: (
     input: UpdateNoteInput,
-  ) => Effect.Effect<Note, NoteNotFoundError | PersistenceError>;
-  readonly delete: (id: NoteId) => Effect.Effect<void, NoteNotFoundError | PersistenceError>;
+  ) => Effect.Effect<NotesStreamUpsertedEvent, NoteNotFoundError | PersistenceError>;
+  readonly delete: (
+    id: NoteId,
+  ) => Effect.Effect<NotesStreamDeletedEvent, NoteNotFoundError | PersistenceError>;
   /** A snapshot, then every change after it. Revisions increase by one per change. */
   readonly subscribe: Stream.Stream<NotesStreamEvent, PersistenceError>;
 }
@@ -36,7 +43,7 @@ export class NotesService extends Context.Service<NotesService, NotesServiceShap
   "@starter/server/notes/NotesService",
 ) {}
 
-type NotesChange = Exclude<NotesStreamEvent, { readonly type: "snapshot" }>;
+type NotesChange = NotesStreamUpsertedEvent | NotesStreamDeletedEvent;
 
 const make = Effect.gen(function* () {
   const repository = yield* Notes.NotesRepository;
@@ -47,9 +54,11 @@ const make = Effect.gen(function* () {
   // revision of a note after a newer one.
   const writeLock = yield* Semaphore.make(1);
 
-  const publish = (change: (revision: number) => NotesChange) =>
+  // Subscribers cache the notes. Once a write commits, its change event must go out.
+  const publish = <Change extends NotesChange>(change: (revision: number) => Change) =>
     Ref.updateAndGet(revision, (current) => current + 1).pipe(
-      Effect.flatMap((next) => PubSub.publish(changes, change(next))),
+      Effect.map(change),
+      Effect.tap((event) => PubSub.publish(changes, event)),
     );
 
   const create = Effect.fn("NotesService.create")(function* (input: CreateNoteInput) {
@@ -63,9 +72,12 @@ const make = Effect.gen(function* () {
       createdAt: now,
       updatedAt: now,
     };
-    yield* repository.upsert(note);
-    yield* publish((next) => ({ type: "upserted", revision: next, note }));
-    return note;
+    return yield* repository
+      .upsert(note)
+      .pipe(
+        Effect.andThen(publish((next) => ({ type: "upserted", revision: next, note }) as const)),
+        Effect.uninterruptible,
+      );
   }, writeLock.withPermits(1));
 
   const update = Effect.fn("NotesService.update")(function* (input: UpdateNoteInput) {
@@ -78,14 +90,27 @@ const make = Effect.gen(function* () {
       ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
       updatedAt: DateTime.formatIso(yield* DateTime.now),
     };
-    yield* repository.upsert(note);
-    yield* publish((next) => ({ type: "upserted", revision: next, note }));
-    return note;
+    return yield* repository
+      .upsert(note)
+      .pipe(
+        Effect.andThen(publish((next) => ({ type: "upserted", revision: next, note }) as const)),
+        Effect.uninterruptible,
+      );
   }, writeLock.withPermits(1));
 
   const deleteNote = Effect.fn("NotesService.delete")(function* (id: NoteId) {
-    if (!(yield* repository.delete(id))) return yield* new NoteNotFoundError({ id });
-    yield* publish((next) => ({ type: "deleted", revision: next, id }));
+    const event = yield* repository.delete(id).pipe(
+      Effect.flatMap((deleted) =>
+        deleted
+          ? publish((next) => ({ type: "deleted", revision: next, id }) as const).pipe(
+              Effect.asSome,
+            )
+          : Effect.succeedNone,
+      ),
+      Effect.uninterruptible,
+    );
+    if (Option.isNone(event)) return yield* new NoteNotFoundError({ id });
+    return event.value;
   }, writeLock.withPermits(1));
 
   const subscribe = Stream.unwrap(

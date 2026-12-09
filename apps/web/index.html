@@ -3,10 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Electron Effect Starter</title>
+    <script src="/theme-boot.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="flex h-full flex-col">
+        <header class="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4">
+          <span class="font-semibold">Electron Effect Starter</span>
+        </header>
+        <div class="grid min-h-0 flex-1 place-items-center p-6">
+          <p role="status" class="m-0 text-muted-foreground">Starting...</p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -31,6 +31,10 @@ class CompileCacheFlushError extends Schema.TaggedError<
 
 // Windows force-kills on quit; persist the cache after startup.
 export const flushCompileCache = Effect.try({
-  try: () => NodeModule.flushCompileCache(),
+  try: () => {
+    if (!Reflect.get(globalThis, Symbol.for("starter.preparedServerCache"))) {
+      NodeModule.flushCompileCache();
+    }
+  },
   catch: (cause) => new CompileCacheFlushError({ cause }),
 }).pipe(Effect.ignore);

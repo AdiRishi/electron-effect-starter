@@ -5,6 +5,7 @@
     "tsconfig.base.json",
     "tsconfig.effect.json",
     "vitest.config.ts",
+    "packages/shared/src/testing/*.ts",
     ".nvmrc"
   ],
   "globalPassThroughEnv": ["CI", "PLAYWRIGHT_BROWSERS_PATH", "STARTER_*", "VITE_DEV_SERVER_URL"],

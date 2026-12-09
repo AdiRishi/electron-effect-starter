@@ -36,7 +36,6 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly devAllowedOrigins: ReadonlyArray<string>;
   readonly noBrowser: boolean;
   readonly startupPresentation: StartupPresentation;
-  readonly desktopBootstrapToken: string | undefined;
   readonly desktopBootstrapSecret: string | undefined;
   readonly desktopReadinessSecret: string | undefined;
   readonly controlFd: number | undefined;
@@ -121,7 +120,6 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     devAllowedOrigins: [],
     noBrowser: true,
     startupPresentation: "browser",
-    desktopBootstrapToken: undefined,
     desktopBootstrapSecret: undefined,
     desktopReadinessSecret: undefined,
     controlFd: undefined,

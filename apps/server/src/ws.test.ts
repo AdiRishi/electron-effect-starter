@@ -4,7 +4,7 @@ import {
   AUTH_HTTP_PATHS,
   type AuthScopes,
   EnvironmentHttpApi,
-  type NotesStreamEvent,
+  PROTOCOL_VERSION_QUERY_PARAM,
   STARTER_PROTOCOL_VERSION,
   WS_METHODS,
   WS_PATH,
@@ -40,10 +40,11 @@ import * as ServerConfig from "./config.ts";
 import { layerServer } from "./server.ts";
 import { resolveListeningOrigin } from "./startupAccess.ts";
 
-const layer = layerServer.pipe(
-  Layer.provideMerge(ServerConfig.layerTest()),
+const layerHost = ServerConfig.layerTest().pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
 );
+
+const layer = layerServer.pipe(Layer.provideMerge(layerHost));
 
 const httpApi = Effect.flatMap(resolveListeningOrigin, (baseUrl) =>
   HttpApiClient.make(EnvironmentHttpApi, { baseUrl }),
@@ -90,6 +91,7 @@ const socketUrl = Effect.fn("test.socketUrl")(function* (session: {
   const url = new URL(WS_PATH, yield* resolveListeningOrigin);
   url.protocol = "ws:";
   url.searchParams.set(WS_TICKET_QUERY_PARAM, Redacted.value(ticket));
+  url.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(STARTER_PROTOCOL_VERSION));
   return url.toString();
 });
 
@@ -117,15 +119,16 @@ it.live("an owner reads server state and edits notes over the socket", () =>
       Stream.runCollect,
     );
     const created = yield* client[WS_METHODS.notesCreate]({ title: "Groceries" });
-    const updated = yield* client[WS_METHODS.notesUpdate]({ id: created.id, pinned: true });
+    const updated = yield* client[WS_METHODS.notesUpdate]({ id: created.note.id, pinned: true });
     const listed = yield* client[WS_METHODS.notesList]({});
-    yield* client[WS_METHODS.notesDelete]({ id: created.id });
+    const deleted = yield* client[WS_METHODS.notesDelete]({ id: created.note.id });
     const afterDelete = yield* client[WS_METHODS.notesList]({});
 
     assert.isDefined(probe.serverTime);
     assert.strictEqual(configEvent?.config.environment.protocolVersion, STARTER_PROTOCOL_VERSION);
-    assert.isTrue(configEvent?.config.auth.sessionMethods.includes("bearer-session-token"));
-    assert.isTrue(updated.pinned);
+    assert.deepStrictEqual([created.revision, updated.revision], [1, 2]);
+    assert.isTrue(updated.note.pinned);
+    assert.deepStrictEqual(deleted, { type: "deleted", revision: 3, id: created.note.id });
     assert.deepStrictEqual(
       listed.map((note) => note.title),
       ["Groceries"],
@@ -154,11 +157,8 @@ it.live("a note created on one socket is pushed to a subscriber on another", () 
     const [snapshot, pushed] = yield* Fiber.join(events);
 
     assert.deepStrictEqual(snapshot, { type: "snapshot", revision: 0, notes: [] });
-    assert.deepStrictEqual(pushed, {
-      type: "upserted",
-      revision: 1,
-      note: created,
-    } satisfies NotesStreamEvent);
+    assert.deepStrictEqual(pushed, created);
+    assert.strictEqual(created.revision, 1);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -226,11 +226,33 @@ it.live("a cookie from a foreign origin cannot open a socket", () =>
     );
     const cookie = (signedIn.headers["set-cookie"] ?? "").split(";")[0] ?? "";
 
-    const upgrade = yield* HttpClient.get(new URL(WS_PATH, origin), {
+    const upgradeUrl = new URL(WS_PATH, origin);
+    upgradeUrl.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(STARTER_PROTOCOL_VERSION));
+    const upgrade = yield* HttpClient.get(upgradeUrl, {
       headers: { cookie, origin: "https://attacker.example" },
     });
 
     assert.strictEqual(upgrade.status, 401);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live.each([
+  { name: "missing", version: undefined },
+  { name: "unsupported", version: String(STARTER_PROTOCOL_VERSION + 1) },
+])("an upgrade with a $name protocol version is refused with 426", ({ version }) =>
+  Effect.gen(function* () {
+    const url = new URL(yield* socketUrl(yield* signInOwner));
+    url.protocol = "http:";
+    if (version === undefined) url.searchParams.delete(PROTOCOL_VERSION_QUERY_PARAM);
+    else url.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, version);
+
+    const response = yield* HttpClient.get(url);
+
+    assert.strictEqual(response.status, 426);
+    assert.deepInclude(yield* response.json, {
+      code: "protocol_incompatible",
+      protocolVersion: STARTER_PROTOCOL_VERSION,
+    });
   }).pipe(Effect.provide(layer)),
 );
 
@@ -257,11 +279,13 @@ it.live("only a client that manages access can watch access changes", () =>
 
 it.live("a storage failure ends the call without sending SQLite detail to the client", () =>
   Effect.gen(function* () {
-    const client = yield* connect(yield* socketUrl(yield* signInOwner));
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`DROP TABLE notes`;
-
-    const exit = yield* Effect.exit(client[WS_METHODS.notesList]({}));
+    const exit = yield* Effect.gen(function* () {
+      const client = yield* connect(yield* socketUrl(yield* signInOwner));
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE notes`;
+      return yield* Effect.exit(client[WS_METHODS.notesList]({}));
+    }).pipe(Effect.scoped, Effect.provide(layerServer));
+    // Read after shutdown, which writes the server's buffered log lines.
     const { serverLogPath } = yield* ServerConfig.ServerConfig;
     const serverLog = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(serverLogPath));
 
@@ -271,7 +295,7 @@ it.live("a storage failure ends the call without sending SQLite detail to the cl
     assert.notInclude(sent, "SQLITE");
     assert.notInclude(sent, "no such table");
     assert.include(serverLog, "no such table: notes");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
+  }).pipe(Effect.provide(layerHost)),
 );
 
 it.effect("a session that expires closes its open socket", () =>

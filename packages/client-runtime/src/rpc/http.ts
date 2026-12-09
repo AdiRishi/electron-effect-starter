@@ -4,6 +4,7 @@ import {
   EnvironmentHttpBadRequestError,
   EnvironmentHttpNotFoundError,
   EnvironmentHttpUnauthorizedError,
+  EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
 } from "@starter/contracts";
 import * as Duration from "effect/Duration";
@@ -16,6 +17,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 const DeclaredEnvironmentHttpError = Schema.Union([
   EnvironmentAuthInvalidError,
   EnvironmentScopeRequiredError,
+  EnvironmentRequestInvalidError,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpUnauthorizedError,
   EnvironmentHttpNotFoundError,

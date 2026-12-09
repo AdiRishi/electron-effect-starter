@@ -49,27 +49,39 @@ const announceStartupPairingUrl = (pairingUrl: string) =>
     Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)),
   );
 
-const browserOpener = (platform: NodeJS.Platform): string =>
-  platform === "darwin" ? "open" : platform === "win32" ? "explorer.exe" : "xdg-open";
+const DETACHED_IGNORE_STDIO_OPTIONS = {
+  detached: true,
+  stdin: "ignore",
+  stdout: "ignore",
+  stderr: "ignore",
+} as const satisfies ChildProcess.CommandOptions;
+
+const buildBrowserLaunch = (target: string, platform: NodeJS.Platform) =>
+  platform === "darwin"
+    ? ChildProcess.make("open", [target], DETACHED_IGNORE_STDIO_OPTIONS)
+    : platform === "win32"
+      ? ChildProcess.make("explorer.exe", [target], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        })
+      : ChildProcess.make("xdg-open", [target], DETACHED_IGNORE_STDIO_OPTIONS);
+
+const browserAutoOpenUnavailable = Effect.logInfo("browser auto-open unavailable", {
+  hint: "Open the pairing URL above in your browser.",
+});
 
 const openBrowser = Effect.fn("serverRuntimeStartup.openBrowser")(function* (target: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
-  yield* spawner
-    .exitCode(
-      ChildProcess.make(browserOpener(platform), [target], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      }),
-    )
-    .pipe(
-      Effect.catch(() =>
-        Effect.logInfo("browser auto-open unavailable", {
-          hint: "Open the pairing URL above in your browser.",
-        }),
-      ),
-    );
+  yield* spawner.spawn(buildBrowserLaunch(target, platform)).pipe(
+    Effect.flatMap((handle) => handle.unref),
+    Effect.asVoid,
+    Effect.scoped,
+    Effect.catch(() => browserAutoOpenUnavailable),
+    // Node throws a missing command's ENOTDIR (PATH ending in a file) synchronously, as a defect.
+    Effect.catchDefect(() => browserAutoOpenUnavailable),
+  );
 });
 
 /**

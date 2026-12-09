@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import { DEFAULT_CLIENT_SCOPES, pairingUrl } from "../auth/EnvironmentAuth.ts";
+import { DEFAULT_CLIENT_SCOPES, pairingLinkRole, pairingUrl } from "../auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
@@ -73,7 +73,6 @@ export const pairCommand = Command.make("pair", {
         devAllowedOrigins: [],
         noBrowser: true,
         startupPresentation: "headless",
-        desktopBootstrapToken: undefined,
         desktopBootstrapSecret: undefined,
         desktopReadinessSecret: undefined,
         controlFd: undefined,
@@ -82,7 +81,7 @@ export const pairCommand = Command.make("pair", {
 
       const issued = yield* PairingGrantStore.PairingGrantStore.use((store) =>
         store.issueOneTimeToken({
-          role: flags.scopes.includes("auth:manage") ? "owner" : "client",
+          role: pairingLinkRole(flags.scopes),
           scopes: flags.scopes,
           subject: "cli-pairing",
           label: Option.getOrElse(flags.label, () => "starter pair"),

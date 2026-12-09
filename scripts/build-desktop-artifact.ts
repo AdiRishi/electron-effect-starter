@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@starter/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -19,6 +20,11 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 import { resolvePnpmCommand } from "./lib/pnpm-command.ts";
+import {
+  ReleasePackageManifestError,
+  releasePackageFiles,
+  updateReleasePackageVersions,
+} from "./update-release-package-versions.ts";
 
 export const DESKTOP_APP_ID = "com.example.electron-effect-starter";
 export const DESKTOP_PRODUCT_NAME = "Electron Effect Starter";
@@ -47,6 +53,9 @@ const WorkspaceConfig = Schema.Struct({
 type WorkspaceConfig = typeof WorkspaceConfig.Type;
 const decodeWorkspaceConfig = Schema.decodeUnknownEffect(WorkspaceConfig);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReleasePackageManifest = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 export class UnsupportedHostBuildPlatformError extends Schema.TaggedError<
   UnsupportedHostBuildPlatformError,
@@ -75,6 +84,24 @@ export class DesktopBuildDependencyResolutionError extends Schema.TaggedError<
 }) {
   override get message(): string {
     return `Cannot resolve the staged dependency ${this.packageName}: ${this.detail}`;
+  }
+}
+
+export class DesktopBuildManifestRestoreError extends Schema.TaggedError<
+  DesktopBuildManifestRestoreError,
+  { readonly brand: unique symbol }
+>()("DesktopBuildManifestRestoreError", { failures: Schema.Array(ReleasePackageManifestError) }) {
+  override get message(): string {
+    return `Failed to restore release manifests: ${this.failures.map((failure) => failure.filePath).join(", ")}`;
+  }
+}
+
+export class DesktopBuildAlreadyRunningError extends Schema.TaggedError<
+  DesktopBuildAlreadyRunningError,
+  { readonly brand: unique symbol }
+>()("DesktopBuildAlreadyRunningError", { lockPath: Schema.String }) {
+  override get message(): string {
+    return `Another desktop build owns '${this.lockPath}'. Wait for it to finish. If a build was killed, confirm no desktop build is running, inspect and restore any changed release manifests, then remove this lock.`;
   }
 }
 
@@ -128,6 +155,20 @@ const resolvePublishConfig = Effect.fn("resolvePublishConfig")(function* (input:
   return null;
 });
 
+const AzureTrustedSigningOptionsConfig = Config.all({
+  publisherName: Config.String("AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"),
+  endpoint: Config.String("AZURE_TRUSTED_SIGNING_ENDPOINT"),
+  certificateProfileName: Config.String("AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME"),
+  codeSigningAccountName: Config.String("AZURE_TRUSTED_SIGNING_ACCOUNT_NAME"),
+  fileDigest: Config.String("AZURE_TRUSTED_SIGNING_FILE_DIGEST").pipe(Config.withDefault("SHA256")),
+  timestampDigest: Config.String("AZURE_TRUSTED_SIGNING_TIMESTAMP_DIGEST").pipe(
+    Config.withDefault("SHA256"),
+  ),
+  timestampRfc3161: Config.String("AZURE_TRUSTED_SIGNING_TIMESTAMP_RFC3161").pipe(
+    Config.withDefault("http://timestamp.acs.microsoft.com"),
+  ),
+});
+
 export interface CreateBuildConfigInput {
   readonly platform: BuildPlatform;
   readonly target: string;
@@ -143,6 +184,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const publish = yield* resolvePublishConfig(input);
   const path = yield* Path.Path;
   const scriptsDir = path.join(yield* RepoRoot, "scripts");
+  const azureSignOptions =
+    input.platform === "win" && input.signed ? yield* AzureTrustedSigningOptionsConfig : undefined;
 
   return {
     appId: DESKTOP_APP_ID,
@@ -194,12 +237,34 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             syncDesktopName: true,
           }
         : undefined,
+    deb:
+      input.platform === "linux"
+        ? {
+            // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
+            depends: [
+              "libasound2t64 | libasound2",
+              "libatspi2.0-0t64 | libatspi2.0-0",
+              "libgbm1",
+              "libgtk-3-0t64 | libgtk-3-0",
+              "libnotify4",
+              "libnss3",
+              "libsecret-1-0",
+              "libuuid1",
+              "libxss1",
+              "libxtst6",
+              "xdg-utils",
+            ],
+          }
+        : undefined,
     // electron-updater replaces an AppImage in place only when its name has no version.
     appImage:
       input.platform === "linux" && publish !== null
         ? { artifactName: "Electron-Effect-Starter-${arch}.${ext}" }
         : undefined,
-    win: input.platform === "win" ? { target: [input.target], icon: "icon.ico" } : undefined,
+    win:
+      input.platform === "win"
+        ? { target: [input.target], icon: "icon.ico", azureSignOptions }
+        : undefined,
     nsis:
       input.platform === "win"
         ? { differentialPackage: true, include: "apps/desktop/resources/installer.nsh" }
@@ -344,7 +409,111 @@ const RepoRoot = Effect.flatMap(Effect.service(Path.Path), (path) =>
   path.fromFileUrl(new URL("..", import.meta.url)),
 );
 
-const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (options: BuildOptions) {
+export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const repoRoot = yield* RepoRoot;
+  const workspaceYaml = yield* fs.readFileString(path.join(repoRoot, "pnpm-workspace.yaml"));
+  return yield* decodeWorkspaceConfig(YAML.parse(workspaceYaml));
+});
+
+const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, R>(
+  repoRoot: string,
+  build: Effect.Effect<A, E, R>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const lockPath = path.join(repoRoot, ".desktop-build.lock");
+  return yield* Effect.acquireUseRelease(
+    fs
+      .makeDirectory(lockPath)
+      .pipe(
+        Effect.mapError((error) =>
+          error.reason._tag === "AlreadyExists"
+            ? new DesktopBuildAlreadyRunningError({ lockPath })
+            : error,
+        ),
+      ),
+    // Stop packaging children and finish stage cleanup before another build can enter.
+    () => build.pipe(Effect.scoped),
+    (_, exit) =>
+      fs
+        .remove(lockPath, { recursive: true })
+        .pipe(
+          Effect.catch((error) =>
+            Exit.isFailure(exit) ? Effect.logError(error) : Effect.fail(error),
+          ),
+        ),
+  );
+});
+
+// The artifact entry point holds the checkout lock through staging/packaging,
+// so it calls this implementation without reacquiring its own lock.
+const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
+  repoRoot: string,
+  appVersion: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hostEnvironment = yield* HostProcess.Environment;
+  yield* Effect.acquireUseRelease(
+    Effect.forEach(releasePackageFiles, (relativePath) =>
+      Effect.gen(function* () {
+        const filePath = path.join(repoRoot, relativePath);
+        const contents = yield* fs.readFileString(filePath);
+        const needsRestore = yield* decodeReleasePackageManifest(contents).pipe(
+          Effect.map((manifest) => manifest.version !== appVersion),
+          // Let alignment report invalid manifests after any preceding writes.
+          Effect.orElseSucceed(() => false),
+        );
+        return { filePath, contents, needsRestore };
+      }),
+    ),
+    () =>
+      Effect.gen(function* () {
+        yield* updateReleasePackageVersions(appVersion, { rootDir: repoRoot });
+        // The compiler must stop reading the aligned manifests before restoration.
+        yield* runCommand({
+          label: "pnpm build",
+          args: ["run", "build"],
+          cwd: repoRoot,
+          env: hostEnvironment,
+        });
+      }),
+    (originals, exit) =>
+      Effect.gen(function* () {
+        const [, failures] = yield* Effect.partition(
+          originals.filter(({ needsRestore }) => needsRestore),
+          ({ filePath, contents }) =>
+            fs
+              .writeFileString(filePath, contents)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ReleasePackageManifestError({ operation: "write", filePath, cause }),
+                ),
+              ),
+        );
+        if (failures.length === 0) return;
+        const error = new DesktopBuildManifestRestoreError({ failures });
+        if (Exit.isFailure(exit)) {
+          // Cleanup must not hide the original build or alignment failure.
+          yield* Effect.logError(error);
+        } else {
+          return yield* error;
+        }
+      }),
+  );
+});
+
+export const buildDesktopBundles = Effect.fn("buildDesktopBundles")(
+  (repoRoot: string, appVersion: string) =>
+    withDesktopBuildLock(repoRoot, buildDesktopBundlesUnlocked(repoRoot, appVersion)),
+);
+
+const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
+  options: BuildOptions,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* RepoRoot;
@@ -352,12 +521,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
 
   if (!options.skipBuild) {
     yield* Effect.logInfo("[desktop-artifact] Building web, server and desktop bundles...");
-    yield* runCommand({
-      label: "pnpm build",
-      args: ["run", "build"],
-      cwd: repoRoot,
-      env: hostEnvironment,
-    });
+    yield* buildDesktopBundlesUnlocked(repoRoot, options.version);
   }
 
   const inputs = {
@@ -376,9 +540,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     }
   }
 
-  const workspace = yield* decodeWorkspaceConfig(
-    YAML.parse(yield* fs.readFileString(path.join(repoRoot, "pnpm-workspace.yaml"))),
-  );
+  const workspace = yield* readWorkspaceConfig();
   const stageDependencies = yield* resolveStageDependencies(
     [serverPackageJson.dependencies, desktopPackageJson.dependencies],
     workspace.catalog ?? {},
@@ -421,6 +583,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     version: options.version,
     private: true,
     description: "Desktop and browser starter built on Effect and Electron.",
+    // The .deb target refuses to build without a homepage.
+    homepage: "https://example.com",
     author: { name: DESKTOP_PRODUCT_NAME, email: "maintainers@example.com" },
     packageManager: rootPackageJson.packageManager,
     main: `apps/desktop/${desktopPackageJson.main}`,
@@ -450,13 +614,18 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
   );
   // electron-builder picks its node_modules collector from the user agent (`pnpm/<version>`).
   builderEnv.npm_config_user_agent = rootPackageJson.packageManager.replace("@", "/");
+  if (options.platform === "win") {
+    // Windows signs only through Azure Trusted Signing. Off Windows,
+    // electron-builder's signtool manager would read CSC_LINK (the macOS
+    // certificate) as a Windows certificate.
+    delete builderEnv.CSC_LINK;
+    delete builderEnv.CSC_KEY_PASSWORD;
+  }
   if (!options.signed) {
     builderEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
     for (const key of [
       "CSC_LINK",
       "CSC_KEY_PASSWORD",
-      "WIN_CSC_LINK",
-      "WIN_CSC_KEY_PASSWORD",
       "APPLE_API_KEY",
       "APPLE_API_KEY_ID",
       "APPLE_API_ISSUER",
@@ -492,6 +661,11 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (option
     return yield* new DesktopBuildNoArtifactsProducedError({ distPath: stageDistDir });
   }
   yield* Effect.logInfo("[desktop-artifact] Done.").pipe(Effect.annotateLogs({ artifacts }));
+});
+
+const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (options: BuildOptions) {
+  const repoRoot = yield* RepoRoot;
+  return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
 });
 
 const BuildEnvConfig = Config.all({
@@ -584,7 +758,9 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
   buildVersion: Flag.String("build-version").pipe(
-    Flag.withDescription("App version (env: STARTER_DESKTOP_VERSION). Defaults to apps/desktop."),
+    Flag.withDescription(
+      "Compiled bundle and desktop package version (env: STARTER_DESKTOP_VERSION). Defaults to apps/desktop.",
+    ),
     Flag.optional,
   ),
   outputDir: Flag.String("output-dir").pipe(
@@ -601,7 +777,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   signed: Flag.Boolean("signed").pipe(
     Flag.withDescription(
-      "Let electron-builder sign with CSC_LINK or WIN_CSC_LINK and notarize with APPLE_API_*.",
+      "Enable signing/notarization discovery; Windows uses Azure Trusted Signing (env: STARTER_DESKTOP_SIGNED).",
     ),
     Flag.optional,
   ),

@@ -1,5 +1,12 @@
 import { fromLenientJson } from "@starter/shared/schemaJson";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import {
+  resolveDesktopBaseDir,
+  resolveDesktopStateDir,
+  type JoinPath,
+} from "./DesktopStatePaths.ts";
 
 // Chromium matches desktop names case-sensitively and stops at the first recognized value.
 const ELECTRON_LIBSECRET_DESKTOPS = new Set([
@@ -100,6 +107,55 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
   return input.disableFeatures === null
     ? WAYLAND_COLOR_MANAGER_FEATURE
     : `${input.disableFeatures},${WAYLAND_COLOR_MANAGER_FEATURE}`;
+}
+
+/** Remember the explicit Chromium scale across AppImage updates, which drop launch arguments. */
+export function restoreEarlyLinuxDeviceScaleFactor(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDirectory: string;
+  readonly joinPath: JoinPath;
+  readonly readFileString: (path: string) => string;
+  readonly commandLine: {
+    readonly hasSwitch: (name: string) => boolean;
+    readonly getSwitchValue: (name: string) => string;
+    readonly appendSwitch: (name: string, value: string) => void;
+  };
+  readonly writeFileString: (path: string, value: string) => void;
+}): void {
+  const starterHome = Option.fromUndefinedOr(input.env.STARTER_HOME);
+  const stateDir = resolveDesktopStateDir({
+    baseDir: resolveDesktopBaseDir({
+      homeDirectory: input.homeDirectory,
+      joinPath: input.joinPath,
+      starterHome,
+    }),
+    isDevelopment: trimNonEmpty(input.env.VITE_DEV_SERVER_URL) !== null,
+    joinPath: input.joinPath,
+    starterHome,
+  });
+  // Keep this separate from desktop-settings.json: the settings service rewrites
+  // that document, and Chromium needs the value before that service is available.
+  const path = input.joinPath(stateDir, "linux-device-scale-factor");
+  const switchName = "force-device-scale-factor";
+  const isValid = (value: string) =>
+    value.trim().length > 0 && Number.isFinite(Number(value)) && Number(value) > 0;
+  if (input.commandLine.hasSwitch(switchName)) {
+    const value = input.commandLine.getSwitchValue(switchName);
+    if (isValid(value)) {
+      try {
+        input.writeFileString(path, value);
+      } catch {
+        // A read-only state directory must not prevent startup with the explicit switch.
+      }
+    }
+    return;
+  }
+  try {
+    const value = input.readFileString(path).trim();
+    if (isValid(value)) input.commandLine.appendSwitch(switchName, value);
+  } catch {
+    // First launch, missing state, or unreadable state: keep Chromium's default.
+  }
 }
 
 const escapeDesktopEntryString = (value: string) =>

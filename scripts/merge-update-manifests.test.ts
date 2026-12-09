@@ -33,13 +33,13 @@ sha512: x64zip
 releaseDate: '2026-03-07T10:36:07.540Z'
 `;
 
-const winManifest = (version: string, arch: string) => `version: ${version}
+const singleFileManifest = (version: string, file: string) => `version: ${version}
 files:
-  - url: Electron-Effect-Starter-${version}-${arch}.exe
-    sha512: ${arch}exe
+  - url: ${file}
+    sha512: ${file}
     size: 1
-path: Electron-Effect-Starter-${version}-${arch}.exe
-sha512: ${arch}exe
+path: ${file}
+sha512: ${file}
 releaseDate: '2026-03-07T10:32:14.587Z'
 `;
 
@@ -107,44 +107,21 @@ it.layer(NodeServices.layer)("merge-update-manifests", (it) => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("merges both Windows architectures into latest.yml", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* withReleaseDir({
-          "latest-mac.yml": macArm64,
-          "latest-mac-x64.yml": macX64,
-          "latest-win-arm64.yml": winManifest("1.3.0", "arm64"),
-          "latest-win-x64.yml": winManifest("1.3.0", "x64"),
-          "builder-debug-win-x64.yml": "x64:\n  firstOrDefaultFilePatterns: []\n",
-        });
-
-        yield* mergeReleaseUpdateManifests(dir);
-
-        const merged = yield* readYaml(dir, "latest.yml");
-        assert.deepStrictEqual(
-          merged.files.map((file) => file.url),
-          ["Electron-Effect-Starter-1.3.0-x64.exe", "Electron-Effect-Starter-1.3.0-arm64.exe"],
-        );
-        assert.deepStrictEqual((yield* fs.readDirectory(dir)).toSorted(), [
-          "builder-debug-win-x64.yml",
-          "latest-mac.yml",
-          "latest.yml",
-        ]);
-      }).pipe(Effect.scoped),
-    );
-
     it.effect("keeps a version string that YAML would otherwise read as a number", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* withReleaseDir({
-          "latest-win-arm64.yml": winManifest("'1.10'", "arm64"),
-          "latest-win-x64.yml": winManifest("'1.10'", "x64"),
+          "latest-mac.yml": singleFileManifest("'1.10'", "Electron-Effect-Starter-1.10-arm64.zip"),
+          "latest-mac-x64.yml": singleFileManifest(
+            "'1.10'",
+            "Electron-Effect-Starter-1.10-x64.zip",
+          ),
         });
 
         yield* mergeReleaseUpdateManifests(dir);
 
-        const raw = yield* fs.readFileString(path.join(dir, "latest.yml"));
+        const raw = yield* fs.readFileString(path.join(dir, "latest-mac.yml"));
         assert.include(raw, "version: '1.10'");
       }).pipe(Effect.scoped),
     );
@@ -167,7 +144,7 @@ it.layer(NodeServices.layer)("merge-update-manifests", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* withReleaseDir({
           "latest-linux.yml": linuxManifest,
-          "latest.yml": winManifest("1.2.0", "x64"),
+          "latest.yml": singleFileManifest("1.2.0", "Electron-Effect-Starter-1.2.0-x64.exe"),
         });
 
         yield* mergeReleaseUpdateManifests(dir);
@@ -186,8 +163,11 @@ it.layer(NodeServices.layer)("merge-update-manifests", (it) => {
     it.effect("rejects manifests from different versions", () =>
       Effect.gen(function* () {
         const dir = yield* withReleaseDir({
-          "latest-win-arm64.yml": winManifest("1.2.0", "arm64"),
-          "latest-win-x64.yml": winManifest("1.2.1", "x64"),
+          "latest-mac.yml": macArm64,
+          "latest-mac-x64.yml": singleFileManifest(
+            "1.2.1",
+            "Electron-Effect-Starter-1.2.1-x64.zip",
+          ),
         });
 
         const error = yield* Effect.flip(mergeReleaseUpdateManifests(dir));

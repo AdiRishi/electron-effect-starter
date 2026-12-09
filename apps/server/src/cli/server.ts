@@ -16,7 +16,8 @@ export const runServerCommand = Effect.fnUntraced(function* (
     startupPresentation,
   });
   const run = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
-  return yield* config.mode === "desktop" ? stopOnLauncherLoss(run) : run;
+  if (config.mode !== "desktop" || config.desktopBootstrapSecret === undefined) return yield* run;
+  return yield* stopOnLauncherLoss(run);
 });
 
 export const serveCommand = Command.make("serve", serverCommandFlags).pipe(

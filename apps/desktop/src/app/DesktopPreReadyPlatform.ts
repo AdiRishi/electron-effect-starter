@@ -15,6 +15,7 @@ import {
   renderDesktopEntry,
   resolveLinuxDisableFeaturesSwitch,
   resolveLinuxPasswordStoreSwitch,
+  restoreEarlyLinuxDeviceScaleFactor,
 } from "./DesktopLinuxStartup.ts";
 
 function readSwitch(switchName: string): string | null {
@@ -77,6 +78,17 @@ const configureLinux = (input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
 }) => {
+  restoreEarlyLinuxDeviceScaleFactor({
+    env: input.env,
+    homeDirectory: input.homeDirectory,
+    joinPath: NodePath.posix.join,
+    commandLine: Electron.app.commandLine,
+    readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
+    writeFileString: (path, value) => {
+      NodeFS.mkdirSync(NodePath.posix.dirname(path), { recursive: true });
+      NodeFS.writeFileSync(path, value, "utf8");
+    },
+  });
   const isDevelopment = (input.env.VITE_DEV_SERVER_URL ?? "").trim().length > 0;
   const desktopEntryName = resolveLinuxDesktopEntryName(isDevelopment);
   if (!isDevelopment) {

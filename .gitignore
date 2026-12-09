@@ -2,6 +2,7 @@ node_modules/
 .turbo/
 dist/
 dist-electron/
+.electron-runtime/
 release/
 release-mock/
 *.tsbuildinfo

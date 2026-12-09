@@ -17,8 +17,9 @@ export default defineConfig({
     host,
     port,
     strictPort: true,
-    // The desktop dev renderer loads from a custom scheme, so the HMR client cannot derive the socket from its origin.
-    hmr: { protocol: "ws", host, port, clientPort: port },
+    // The desktop dev renderer loads from a custom scheme, so the HMR client cannot derive the socket
+    // from its origin. The socket shares the dev server's port.
+    ws: { protocol: "ws", host, clientPort: port },
     proxy: Object.fromEntries(
       DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
         prefix,

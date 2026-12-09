@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -47,6 +48,7 @@ import {
 const AUTO_UPDATE_STARTUP_DELAY = Duration.seconds(15);
 const AUTO_UPDATE_POLL_INTERVAL = Duration.hours(1);
 const AUTO_UPDATE_RETRY_DELAY = Duration.minutes(2);
+const UPDATE_CHECK_WAIT = Duration.seconds(90);
 
 type UpdateAction = "check" | "download" | "install";
 
@@ -62,6 +64,18 @@ const decodeInstallRecord = Schema.decodeUnknownEffect(InstallRecordJson);
 const encodeInstallRecord = Schema.encodeEffect(InstallRecordJson);
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+class DesktopUpdateUnexpectedActionError extends Schema.TaggedError<
+  DesktopUpdateUnexpectedActionError,
+  { readonly brand: unique symbol }
+>()("DesktopUpdateUnexpectedActionError", {
+  action: Schema.Literals(["download", "install"]),
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `Desktop update ${this.action} action failed unexpectedly.`;
+  }
+}
 
 export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
@@ -80,16 +94,21 @@ const {
   logError: logUpdaterError,
 } = DesktopObservability.makeComponentLogger("desktop-updater");
 
-/** First line only, with URLs and credentials removed: updater errors can echo signed feed URLs. */
+/** First line only, with URLs, credentials and auth headers removed: updater errors can echo signed feed URLs. */
 function redactUpdateErrorMessage(message: string): string {
   return (message.split(/[\r\n]/, 1)[0] ?? "")
     .replace(/\b(?:https?|file):\/\/[^\s"'<>]+/gi, "[redacted URL]")
     .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[redacted credential]")
     .replace(
+      /\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=].*$/gi,
+      "[redacted header]",
+    )
+    .replace(
       /\b[\w-]*(?:token|password|secret|credential|api[_-]?key)[\w-]*\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       "[redacted credential]",
     )
-    .slice(0, 512);
+    .slice(0, 512)
+    .replace(/\p{Surrogate}$/u, "");
 }
 
 const describeCause = (cause: unknown): string =>
@@ -156,6 +175,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const activeActionRef = yield* Ref.make(Option.none<UpdateAction>());
+  const finishedActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
   const backendWasRunningRef = yield* Ref.make(false);
@@ -177,9 +197,29 @@ const make = Effect.gen(function* () {
       Option.isSome(active) ? [false, active] : [true, Option.some(action)],
     );
   const finishAction = (action: UpdateAction) =>
-    Ref.update(activeActionRef, (active) =>
-      Option.isSome(active) && active.value === action ? Option.none() : active,
+    Ref.modify(activeActionRef, (active) => {
+      const finished = Option.isSome(active) && active.value === action;
+      return [finished, finished ? Option.none() : active] as const;
+    }).pipe(
+      Effect.flatMap((finished) =>
+        finished ? PubSub.publish(finishedActions, action).pipe(Effect.asVoid) : Effect.void,
+      ),
     );
+
+  // Re-runs admit after each finished action, so a caller waiting on a check decides on its result.
+  const admitAfterCheck = Effect.fn("DesktopUpdates.admitAfterCheck")(function* (
+    admit: Effect.Effect<"admitted" | "refused" | "wait-for-check">,
+  ) {
+    const actionCompletions = yield* PubSub.subscribe(finishedActions);
+    let admission = yield* admit;
+    while (admission === "wait-for-check") {
+      const finishedAction = yield* PubSub.take(actionCompletions).pipe(
+        Effect.timeoutOption(UPDATE_CHECK_WAIT),
+      );
+      admission = Option.isNone(finishedAction) ? "refused" : yield* admit;
+    }
+    return admission;
+  });
 
   const installRecordPath = path.join(
     environment.stateDir,
@@ -308,11 +348,67 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const downloadAvailableUpdate = Effect.fn("DesktopUpdates.downloadAvailableUpdate")(function* () {
-    const state = yield* Ref.get(updateStateRef);
-    if (!(yield* Ref.get(updaterConfiguredRef)) || state.status !== "available") return false;
-    if (!(yield* tryStartAction("download"))) return false;
+  const failDownload = Effect.fn("DesktopUpdates.failDownload")(function* (message: string) {
+    yield* updateState((current) => reduceDesktopUpdateStateOnDownloadFailure(current, message));
+    yield* logUpdaterWarning(message);
+  });
+
+  // Install refreshes before downloading, and a second check could pick a stale, older release.
+  const downloadAvailableUpdate = Effect.fn("DesktopUpdates.downloadAvailableUpdate")(function* (
+    refresh: boolean,
+    minimumVersion?: string,
+  ) {
+    const admission = yield* Effect.scoped(
+      admitAfterCheck(
+        Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (!(yield* Ref.get(updaterConfiguredRef)) || state.status !== "available") {
+            return "refused" as const;
+          }
+          const activeAction = yield* Ref.get(activeActionRef);
+          if (Option.isSome(activeAction)) {
+            return activeAction.value === "check"
+              ? ("wait-for-check" as const)
+              : ("refused" as const);
+          }
+          return (yield* tryStartAction("download")) ? ("admitted" as const) : ("refused" as const);
+        }),
+      ),
+    );
+    if (admission === "refused") return false;
+
+    let state = yield* Ref.get(updateStateRef);
     return yield* Effect.gen(function* () {
+      if (refresh) {
+        // electron-updater downloads what its last check found, which can be hours old.
+        yield* logUpdaterInfo("checking for updates", { reason: "download" });
+        const checked = yield* electronUpdater.checkForUpdates.pipe(
+          Effect.as(true),
+          // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
+          Effect.catchTags({
+            ElectronUpdaterCheckForUpdatesError: (error) =>
+              logUpdaterWarning(error.message, { cause: describeCause(error.cause) }).pipe(
+                Effect.as(false),
+              ),
+          }),
+        );
+        // That earlier result can be older than the version a recovery must restore.
+        if (!checked && minimumVersion !== undefined) {
+          yield* failDownload(`Could not check for ${minimumVersion} again.`);
+          return false;
+        }
+      }
+      state = yield* Ref.get(updateStateRef);
+      if (
+        minimumVersion !== undefined &&
+        (state.status !== "available" ||
+          state.availableVersion === null ||
+          compareSemverVersions(state.availableVersion, minimumVersion) < 0)
+      ) {
+        yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
+        return false;
+      }
+      if (state.status !== "available") return false;
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* logUpdaterInfo("downloading update", { version: state.availableVersion });
       yield* electronUpdater.downloadUpdate;
@@ -329,6 +425,18 @@ const make = Effect.gen(function* () {
           },
         ),
       }),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) => {
+          const error = new DesktopUpdateUnexpectedActionError({ action: "download", cause });
+          return updateState((current) =>
+            reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+          ).pipe(
+            Effect.andThen(logUpdaterError(error.message, { cause: describeCause(error.cause) })),
+            Effect.as(false),
+          );
+        },
+      ),
       Effect.onInterrupt(() =>
         updateState((current) => (current.status === "downloading" ? state : current)),
       ),
@@ -361,21 +469,36 @@ const make = Effect.gen(function* () {
   );
 
   const installDownloadedUpdate = Effect.fn("DesktopUpdates.installDownloadedUpdate")(function* () {
-    const state = yield* Ref.get(updateStateRef);
-    const targetVersion = state.downloadedVersion;
-    if (
-      (yield* Ref.get(desktopState.quitting)) ||
-      !(yield* Ref.get(updaterConfiguredRef)) ||
-      targetVersion === null ||
-      !(state.status === "downloaded" || state.errorContext === "install")
-    ) {
-      return;
-    }
-    if (!(yield* tryStartAction("install"))) return;
+    const admission = yield* Effect.scoped(
+      admitAfterCheck(
+        Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (
+            (yield* Ref.get(desktopState.quitting)) ||
+            !(yield* Ref.get(updaterConfiguredRef)) ||
+            state.downloadedVersion === null
+          ) {
+            return "refused" as const;
+          }
+          const activeAction = yield* Ref.get(activeActionRef);
+          if (Option.isSome(activeAction)) {
+            return activeAction.value === "check"
+              ? ("wait-for-check" as const)
+              : ("refused" as const);
+          }
+          if (!(state.status === "downloaded" || state.errorContext === "install")) {
+            return "refused" as const;
+          }
+          return (yield* tryStartAction("install")) ? ("admitted" as const) : ("refused" as const);
+        }),
+      ),
+    );
+    if (admission === "refused") return;
 
     yield* Ref.set(desktopState.quitting, true);
     yield* Effect.gen(function* () {
-      yield* writeInstallRecord(targetVersion);
+      const { downloadedVersion } = yield* Ref.get(updateStateRef);
+      if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
       // stop clears desiredRunning, so record whether recovery must restart it first.
       yield* Ref.set(backendWasRunningRef, (yield* backend.snapshot).desiredRunning);
       // quitAndInstall can outrun scope finalizers; the backend must get its SIGTERM first.
@@ -390,14 +513,12 @@ const make = Effect.gen(function* () {
       }),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
-        (cause) =>
-          recoverFailedInstall("The update could not be installed.").pipe(
-            Effect.andThen(
-              logUpdaterError("desktop update install failed unexpectedly", {
-                cause: describeCause(cause),
-              }),
-            ),
-          ),
+        (cause) => {
+          const error = new DesktopUpdateUnexpectedActionError({ action: "install", cause });
+          return recoverFailedInstall(error.message).pipe(
+            Effect.andThen(logUpdaterError(error.message, { cause: describeCause(error.cause) })),
+          );
+        },
       ),
       Effect.onInterrupt(() =>
         Ref.set(desktopState.quitting, false).pipe(Effect.andThen(removeInstallRecord)),
@@ -414,7 +535,7 @@ const make = Effect.gen(function* () {
         version: retained.downloadedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
-      if (!(yield* downloadAvailableUpdate())) return;
+      if (!(yield* downloadAvailableUpdate(true, retained.downloadedVersion))) return;
     } else if (
       retained.downloadedVersion !== null &&
       (yield* checkForUpdates("install")) &&
@@ -427,7 +548,7 @@ const make = Effect.gen(function* () {
         compareSemverVersions(refreshed.availableVersion, retained.downloadedVersion) <= 0
       ) {
         yield* setState(retained);
-      } else if (!(yield* downloadAvailableUpdate())) {
+      } else if (!(yield* downloadAvailableUpdate(false))) {
         return;
       }
     }
@@ -556,6 +677,8 @@ const make = Effect.gen(function* () {
 
   const configure = Effect.gen(function* () {
     const context = yield* Effect.context<never>();
+    // Runs synchronously up to the first await, so a check's outcome is applied before the
+    // check's promise resolves and wakes the actions waiting on it.
     const runEffect = (effect: Effect.Effect<void>) => {
       void Effect.runPromiseWith(context)(effect);
     };
@@ -619,7 +742,7 @@ const make = Effect.gen(function* () {
       yield* checkForUpdates(reason);
       return yield* Ref.get(updateStateRef);
     }),
-    download: downloadAvailableUpdate().pipe(Effect.andThen(Ref.get(updateStateRef))),
+    download: downloadAvailableUpdate(true).pipe(Effect.andThen(Ref.get(updateStateRef))),
     install: install.pipe(Effect.andThen(Ref.get(updateStateRef))),
   });
 });

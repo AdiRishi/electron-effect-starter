@@ -9,6 +9,7 @@ export type ThemePreference = DesktopThemePreference;
 
 export const THEME_PREFERENCES = DesktopThemePreference.literals;
 
+// public/theme-boot.js repeats the key and the attribute to theme the first paint; a browser test keeps them in step.
 const STORAGE_KEY = "starter:theme";
 const isThemePreference = Schema.is(DesktopThemePreference);
 

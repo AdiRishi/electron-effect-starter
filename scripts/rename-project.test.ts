@@ -50,13 +50,13 @@ describe("rename inputs", () => {
   });
 });
 
-it.layer(NodeServices.layer)("renameProject", (it) => {
-  const git = (cwd: string, args: ReadonlyArray<string>) =>
-    Effect.flatMap(Effect.service(ChildProcessSpawner.ChildProcessSpawner), (spawner) =>
-      spawner.exitCode(ChildProcess.make("git", args, { cwd })),
-    );
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.flatMap(Effect.service(ChildProcessSpawner.ChildProcessSpawner), (spawner) =>
+    spawner.exitCode(ChildProcess.make("git", args, { cwd })),
+  );
 
-  it.effect("rewrites every name shape in tracked regular text files outside repos/", () =>
+describe("renameProject", () => {
+  it.live("rewrites every name shape in tracked regular text files and removes itself", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -71,7 +71,21 @@ it.layer(NodeServices.layer)("renameProject", (it) => {
       const read = (file: string) => fs.readFileString(path.join(root, file));
       const binary = new Uint8Array([0, ...new TextEncoder().encode("electron-effect-starter")]);
 
-      yield* write("package.json", `{ "name": "electron-effect-starter" }\n`);
+      yield* write(
+        "package.json",
+        [
+          "{",
+          '  "name": "electron-effect-starter",',
+          '  "scripts": {',
+          '    "dev": "node scripts/dev-runner.ts dev",',
+          '    "rename": "node scripts/rename-project.ts",',
+          '    "knip": "knip"',
+          "  },",
+          '  "packageManager": "pnpm@12.26.0"',
+          "}",
+          "",
+        ].join("\n"),
+      );
       yield* write(
         "scripts/build.ts",
         [
@@ -82,6 +96,8 @@ it.layer(NodeServices.layer)("renameProject", (it) => {
           "",
         ].join("\n"),
       );
+      yield* write("scripts/rename-project.ts", `const OLD_NAME = "electron-effect-starter";\n`);
+      yield* write("scripts/rename-project.test.ts", "electron-effect-starter\n");
       yield* write("assets/icon.bin", binary);
       yield* write("repos/effect/README.md", "electron-effect-starter\n");
       yield* fs.symlink(path.join(root, "repos"), path.join(root, "linked-repos"));
@@ -92,7 +108,20 @@ it.layer(NodeServices.layer)("renameProject", (it) => {
       const changed = yield* renameProject({ root, identity });
 
       assert.deepStrictEqual(changed.toSorted(), ["package.json", "scripts/build.ts"]);
-      assert.strictEqual(yield* read("package.json"), `{ "name": "acme-notes" }\n`);
+      assert.strictEqual(
+        yield* read("package.json"),
+        [
+          "{",
+          '  "name": "acme-notes",',
+          '  "scripts": {',
+          '    "dev": "node scripts/dev-runner.ts dev",',
+          '    "knip": "knip"',
+          "  },",
+          '  "packageManager": "pnpm@12.26.0"',
+          "}",
+          "",
+        ].join("\n"),
+      );
       assert.strictEqual(
         yield* read("scripts/build.ts"),
         [
@@ -103,33 +132,14 @@ it.layer(NodeServices.layer)("renameProject", (it) => {
           "",
         ].join("\n"),
       );
+      assert.isFalse(yield* fs.exists(path.join(root, "scripts/rename-project.ts")));
+      assert.isFalse(yield* fs.exists(path.join(root, "scripts/rename-project.test.ts")));
       assert.deepStrictEqual(
         [...(yield* fs.readFile(path.join(root, "assets/icon.bin")))],
         [...binary],
       );
       assert.strictEqual(yield* read("repos/effect/README.md"), "electron-effect-starter\n");
       assert.strictEqual(yield* read("untracked.txt"), "electron-effect-starter\n");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("rewrites its own constants so a second rename starts from the new name", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "starter-rename-" });
-      const script = path.join(root, "scripts", "rename-project.ts");
-      yield* fs.makeDirectory(path.dirname(script), { recursive: true });
-      yield* fs.copyFile(path.join(import.meta.dirname, "rename-project.ts"), script);
-      yield* git(root, ["init", "--quiet"]);
-      yield* git(root, ["add", "--all"]);
-
-      yield* renameProject({ root, identity });
-
-      const source = yield* fs.readFileString(script);
-      assert.include(source, `const OLD_NAME = "acme-notes";`);
-      assert.include(source, `const OLD_TITLE = "Acme Notes";`);
-      assert.include(source, `const OLD_HYPHENATED_TITLE = "Acme-Notes";`);
-      assert.include(source, `const OLD_APP_ID = "com.acme.notes";`);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
