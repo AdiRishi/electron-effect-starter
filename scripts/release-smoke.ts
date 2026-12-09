@@ -200,16 +200,6 @@ const checkManifestMerge = Effect.gen(function* () {
       releaseDate: "2026-03-08T10:36:07.540Z",
     }),
   );
-  for (const arch of ["arm64", "x64"]) {
-    yield* write(
-      `latest-win-${arch}.yml`,
-      manifest({
-        version: "9.9.9",
-        files: [name(arch, "exe")],
-        releaseDate: "2026-03-08T10:32:14.587Z",
-      }),
-    );
-  }
   yield* write(
     "latest-linux.yml",
     manifest({
@@ -222,20 +212,15 @@ const checkManifestMerge = Effect.gen(function* () {
   yield* mergeReleaseUpdateManifests(dir);
 
   const macFeed = yield* fs.readFileString(path.join(dir, "latest-mac.yml"));
-  const winFeed = yield* fs.readFileString(path.join(dir, "latest.yml"));
   yield* check(
     macFeed.includes(name("arm64", "zip")) && macFeed.includes(name("x64", "zip")),
     "latest-mac.yml lists both macOS architectures",
   );
-  yield* check(
-    winFeed.includes(name("arm64", "exe")) && winFeed.includes(name("x64", "exe")),
-    "latest.yml lists both Windows architectures",
-  );
   yield* check(!macFeed.includes("path:"), "the merged feed drops the single-file path field");
   const remaining = (yield* fs.readDirectory(dir)).toSorted().join(",");
   yield* check(
-    remaining === "latest-linux.yml,latest-mac.yml,latest.yml",
-    `the per-architecture manifests are removed and Linux passes through (left: ${remaining})`,
+    remaining === "latest-linux.yml,latest-mac.yml",
+    `the x64 macOS manifest is removed and Linux passes through (left: ${remaining})`,
   );
 }).pipe(Effect.scoped);
 

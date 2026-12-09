@@ -13,12 +13,14 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-// The sweep rewrites these constants along with every other tracked file, so the script can run
-// again from the new name.
 const OLD_NAME = "electron-effect-starter";
 const OLD_TITLE = "Electron Effect Starter";
 const OLD_HYPHENATED_TITLE = "Electron-Effect-Starter";
 const OLD_APP_ID = "com.example.electron-effect-starter";
+
+// The rename runs once, so it removes itself and its package.json entry afterwards.
+const SELF_FILES = ["scripts/rename-project.ts", "scripts/rename-project.test.ts"];
+const SELF_SCRIPT = "rename";
 
 /** Package name, data directory, URL scheme and Linux executable. */
 export const ProjectName = Schema.String.check(
@@ -76,10 +78,19 @@ const utf8 = new TextDecoder();
 const listTrackedFiles = Effect.fn("renameProject.listTrackedFiles")(function* (root: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
-    ChildProcess.make("git", ["ls-files", "-z", "--stage", "--", ".", ":(exclude)repos"], {
-      cwd: root,
-      stderr: "inherit",
-    }),
+    ChildProcess.make(
+      "git",
+      [
+        "ls-files",
+        "-z",
+        "--stage",
+        "--",
+        ".",
+        ":(exclude)repos",
+        ...SELF_FILES.map((file) => `:(exclude)${file}`),
+      ],
+      { cwd: root, stderr: "inherit" },
+    ),
   );
   const [stdout, exitCode] = yield* Effect.all(
     [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
@@ -97,7 +108,30 @@ const listTrackedFiles = Effect.fn("renameProject.listTrackedFiles")(function* (
   });
 }, Effect.scoped);
 
-/** Rewrites every git-tracked text file under `root` outside `repos/`, and returns the paths it changed. */
+const PackageJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), {
+  space: 2,
+});
+const decodePackageJson = Schema.decodeEffect(PackageJson);
+const encodePackageJson = Schema.encodeEffect(PackageJson);
+const decodeScripts = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String));
+
+const removeSelf = Effect.fn("renameProject.removeSelf")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const file of SELF_FILES) yield* fs.remove(path.join(root, file));
+  const packageJsonPath = path.join(root, "package.json");
+  const packageJson = yield* decodePackageJson(yield* fs.readFileString(packageJsonPath));
+  const { [SELF_SCRIPT]: _rename, ...scripts } = yield* decodeScripts(packageJson.scripts);
+  yield* fs.writeFileString(
+    packageJsonPath,
+    `${yield* encodePackageJson({ ...packageJson, scripts })}\n`,
+  );
+});
+
+/**
+ * Rewrites every git-tracked text file under `root` outside `repos/`, then deletes this script, its
+ * test and its package.json entry. Returns the paths it rewrote.
+ */
 export const renameProject = Effect.fn("renameProject")(function* (input: {
   readonly root: string;
   readonly identity: ProjectIdentity;
@@ -116,6 +150,7 @@ export const renameProject = Effect.fn("renameProject")(function* (input: {
     yield* fs.writeFileString(absolute, after);
     changed.push(file);
   }
+  yield* removeSelf(input.root);
   return changed;
 });
 
@@ -154,7 +189,7 @@ const renameProjectCli = Command.make("rename", {
       const changed = yield* renameProject({ root: yield* RepoRoot, identity });
       for (const file of changed) yield* Effect.logInfo(`[rename] updated ${file}`);
       yield* Effect.logInfo(
-        `[rename] Updated ${changed.length} files. Run pnpm fmt, then pnpm test.`,
+        `[rename] Updated ${changed.length} files and removed the rename script. Run pnpm fmt, then pnpm test.`,
       );
     }),
   ),
