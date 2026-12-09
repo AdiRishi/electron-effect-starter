@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi } from "@starter/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -30,13 +31,13 @@ import {
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
 import * as NotesService from "./notes/NotesService.ts";
+import * as Observability from "./observability/Observability.ts";
 import * as AuthPairingLinks from "./persistence/AuthPairingLinks.ts";
 import * as AuthSessions from "./persistence/AuthSessions.ts";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import * as NotesRepository from "./persistence/Notes.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ServerActivation from "./serverActivation.ts";
-import * as ServerLogger from "./serverLogger.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
@@ -175,8 +176,8 @@ export const layerServer = Layer.unwrap(
     );
   }),
 ).pipe(
-  Layer.provide(ServerLogger.layer),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(Observability.layer),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 export const runServer = Layer.launch(layerServer);

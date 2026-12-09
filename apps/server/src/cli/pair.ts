@@ -1,5 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { AuthScope } from "@starter/contracts";
+import { DEFAULT_SIGNAL_EXPORT } from "@starter/shared/observability";
+import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -64,6 +66,14 @@ export const pairCommand = Command.make("pair", {
 
       const config = ServerConfig.ServerConfig.of({
         logLevel,
+        traceMinLevel: "Info",
+        traceTimingEnabled: false,
+        traceBatchWindowMs: 1_000,
+        traceMaxBytes: 10 * 1024 * 1024,
+        traceMaxFiles: 10,
+        otlpTracesUrl: undefined,
+        otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+        otelEnvironment: OtelEnvironment.none,
         mode: "web",
         port: runtime.value.port,
         host: runtime.value.host || undefined,

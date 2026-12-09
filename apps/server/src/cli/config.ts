@@ -2,10 +2,17 @@ import { DesktopBackendBootstrap, PortSchema } from "@starter/contracts";
 import * as HostProcess from "@starter/shared/HostProcess";
 import { isWildcardHost, normalizeHostname } from "@starter/shared/hostClassification";
 import * as NetService from "@starter/shared/Net";
+import {
+  OtlpHeadersFromString,
+  OtlpProtocol,
+  type SignalExport,
+} from "@starter/shared/observability";
+import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import { Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import type * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -83,6 +90,20 @@ const optional = <A>(config: Config.Config<A>) =>
 
 const EnvServerConfig = Config.all({
   logLevel: Config.LogLevel("STARTER_LOG_LEVEL").pipe(Config.withDefault("Info")),
+  traceMinLevel: Config.LogLevel("STARTER_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
+  traceTimingEnabled: Config.Boolean("STARTER_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
+  traceFile: optional(Config.String("STARTER_TRACE_FILE")),
+  traceMaxBytes: Config.Int("STARTER_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
+  traceMaxFiles: Config.Int("STARTER_TRACE_MAX_FILES").pipe(Config.withDefault(10)),
+  traceBatchWindowMs: Config.Int("STARTER_TRACE_BATCH_WINDOW_MS").pipe(Config.withDefault(1_000)),
+  otlpTracesUrl: optional(Config.String("STARTER_OTLP_TRACES_URL")),
+  otlpExportIntervalMs: Config.Int("STARTER_OTLP_EXPORT_INTERVAL_MS").pipe(
+    Config.withDefault(10_000),
+  ),
+  otlpHeaders: optional(Config.schema(OtlpHeadersFromString, "STARTER_OTLP_HEADERS")),
+  otlpProtocol: Config.schema(OtlpProtocol, "STARTER_OTLP_PROTOCOL").pipe(
+    Config.withDefault("http/json"),
+  ),
   mode: optional(Config.schema(ServerConfig.RuntimeMode, "STARTER_MODE")),
   port: optional(Config.Port("STARTER_PORT")),
   host: optional(Config.String("STARTER_HOST")),
@@ -195,6 +216,11 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
 
   if (mode === "web") yield* rejectRunningServer(paths);
   yield* ServerConfig.ensureServerDirectories(paths);
+  const serverTracePath = env.traceFile ?? paths.serverTracePath;
+  const path = yield* Path.Path;
+  yield* FileSystem.FileSystem.use((fs) =>
+    fs.makeDirectory(path.dirname(serverTracePath), { recursive: true }),
+  );
 
   const host = normalizeBindHost(
     firstOf(Option.getOrUndefined(flags.host), env.host, bootstrap?.host) ?? "127.0.0.1",
@@ -213,12 +239,32 @@ export const resolveServerConfig = Effect.fn("cli.config.resolveServerConfig")(f
     startupPresentation === "headless" ||
     (firstOf(Option.getOrUndefined(flags.noBrowser), env.noBrowser) ?? mode === "desktop");
 
+  const otel = yield* OtelEnvironment.load;
+  const signalExport: SignalExport = {
+    protocol: env.otlpProtocol,
+    headers: env.otlpHeaders,
+    exportIntervalMs: env.otlpExportIntervalMs,
+  };
+  const traces = OtelEnvironment.resolveTracesEndpoint(otel, {
+    url: env.otlpTracesUrl,
+    export: signalExport,
+  });
+
   return ServerConfig.ServerConfig.of({
     logLevel: Option.getOrElse(cliLogLevel, () => env.logLevel),
+    traceMinLevel: env.traceMinLevel,
+    traceTimingEnabled: env.traceTimingEnabled,
+    traceBatchWindowMs: env.traceBatchWindowMs,
+    traceMaxBytes: env.traceMaxBytes,
+    traceMaxFiles: env.traceMaxFiles,
+    otlpTracesUrl: traces?.url,
+    otlpTracesExport: traces?.export ?? signalExport,
+    otelEnvironment: otel,
     mode,
     port,
     host,
     ...paths,
+    serverTracePath,
     staticDir: devUrl === undefined ? yield* ServerConfig.resolveStaticDir() : undefined,
     devUrl,
     devAllowedOrigins: env.devAllowedOrigins,

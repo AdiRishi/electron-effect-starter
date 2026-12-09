@@ -1,18 +1,34 @@
+import * as HostProcess from "@starter/shared/HostProcess";
 import { makeAsyncRotatingFileSink, RotatingFileSink } from "@starter/shared/logging";
+import {
+  makeLocalFileTracer,
+  makeTraceSink,
+  nodeProcessRuntimeAttributes,
+  processServiceInstanceId,
+  type SignalExport,
+} from "@starter/shared/observability";
+import * as SharedObservability from "@starter/shared/observability";
+import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
+import { OtlpExporter, OtlpTracer } from "effect/observability";
+
+import desktopPackageJson from "../../package.json" with { type: "json" };
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
 const DESKTOP_LOG_FILE_MAX_FILES = 10;
+const DESKTOP_TRACE_BATCH_WINDOW_MS = 1_000;
 const BACKEND_OUTPUT_BUFFER_MAX_BYTES = 1024 * 1024;
 const BACKEND_OUTPUT_BUFFER_MAX_CHUNKS = 256;
 
@@ -287,17 +303,115 @@ const layerLogger = Layer.unwrap(
         return Option.none();
       }
     });
+    // tracerLogger records messages logged inside a span as that span's events.
     return Logger.layer(
       Option.match(fileLogger, {
-        onNone: () => [Logger.consolePretty()],
-        onSome: (logger) => [Logger.consolePretty(), logger],
+        onNone: () => [Logger.consolePretty(), Logger.tracerLogger],
+        onSome: (logger) => [Logger.consolePretty(), logger, Logger.tracerLogger],
       }),
+    );
+  }),
+);
+
+const resolveOtlpTracesEndpoint = Effect.gen(function* () {
+  const otel = yield* OtelEnvironment.load;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const signalExport: SignalExport = {
+    protocol: environment.otlpProtocol,
+    headers: Option.getOrUndefined(environment.otlpHeaders),
+    exportIntervalMs: environment.otlpExportIntervalMs,
+  };
+  return {
+    traces: OtelEnvironment.resolveTracesEndpoint(otel, {
+      url: Option.getOrUndefined(environment.otlpTracesUrl),
+      export: signalExport,
+    }),
+    warnings: otel.warnings,
+    resourceAttributes: otel.resourceAttributes,
+  };
+});
+
+const layerTracing = Layer.unwrap(
+  Effect.gen(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const endpoints = yield* resolveOtlpTracesEndpoint;
+    // Unpackaged runs launch a script, so Electron reports its own version.
+    const serviceVersion = environment.isPackaged
+      ? environment.appVersion
+      : desktopPackageJson.version;
+    const resource = {
+      serviceName: "electron-effect-starter-desktop",
+      serviceVersion,
+      attributes: {
+        "service.namespace": "electron-effect-starter",
+        "service.runtime": "desktop",
+        "starter.desktop.mode": environment.isDevelopment ? "development" : "packaged",
+        "service.instance.id": processServiceInstanceId(endpoints.resourceAttributes),
+        "host.name": endpoints.resourceAttributes["host.name"] || (yield* HostProcess.Hostname),
+        ...nodeProcessRuntimeAttributes(),
+      },
+    };
+
+    const layerTracer = Layer.unwrap(
+      Effect.gen(function* () {
+        const tracePath = environment.path.join(environment.logDir, "desktop.trace.ndjson");
+        const opened = yield* Effect.exit(
+          makeTraceSink({
+            filePath: tracePath,
+            maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
+            maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+            batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
+          }),
+        );
+        // An unwritable log directory leaves the default tracer in place, so the app still starts.
+        if (Exit.isFailure(opened)) {
+          yield* Effect.logWarning("could not open the desktop trace file", opened.cause);
+          return Layer.empty;
+        }
+        const sink = opened.value;
+        // Unscoped: Electron can exit without closing the app scope, e.g. when the display drops.
+        process.once("exit", sink.flushSync);
+        const delegate =
+          endpoints.traces === undefined
+            ? undefined
+            : yield* OtlpTracer.make({
+                url: endpoints.traces.url,
+                exportInterval: `${endpoints.traces.export.exportIntervalMs} millis`,
+                headers: endpoints.traces.export.headers,
+                resource,
+              }).pipe(
+                Effect.provide(
+                  SharedObservability.layerOtlpSerialization(endpoints.traces.export.protocol),
+                ),
+              );
+        const tracer = yield* makeLocalFileTracer({
+          filePath: tracePath,
+          maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
+          maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+          batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
+          sink,
+          ...(delegate ? { delegate } : {}),
+        });
+
+        return Layer.succeed(Tracer.Tracer, tracer);
+      }),
+    ).pipe(Layer.provide(OtlpExporter.layerFlusher));
+
+    const layerOtelWarnings = Layer.effectDiscard(
+      Effect.forEach(endpoints.warnings, (warning) => Effect.logWarning(warning)),
+    );
+
+    return layerOtelWarnings.pipe(
+      Layer.provideMerge(Layer.mergeAll(layerLogger, layerTracer)),
+      Layer.provide(OtelEnvironment.layerResourceAttributes(endpoints.resourceAttributes)),
     );
   }),
 );
 
 export const layer = Layer.mergeAll(
   layerBackendOutputLog,
-  layerLogger,
+  layerTracing,
   Layer.succeed(References.MinimumLogLevel, "Info"),
+  Layer.succeed(Tracer.MinimumTraceLevel, "Info"),
+  Layer.succeed(References.TracerTimingEnabled, true),
 );

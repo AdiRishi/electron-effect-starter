@@ -36,6 +36,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import * as DefectReporter from "./defectReporter.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as NotesService from "./notes/NotesService.ts";
+import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import { withOutputWindow } from "./outputWindow.ts";
 import type { PersistenceError } from "./persistence/Errors.ts";
 import { requestUrl } from "./requestUrl.ts";
@@ -48,6 +49,9 @@ const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
   disableFatalDefects: true,
 } as const;
+
+// Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 
 const hasCompatibleProtocol = (url: URL) =>
   url.searchParams.get(PROTOCOL_VERSION_QUERY_PARAM) === String(STARTER_PROTOCOL_VERSION);
@@ -89,7 +93,7 @@ const makeHandlers = (input: {
   readonly notes: NotesService.NotesServiceShape;
   readonly auth: EnvironmentAuth.EnvironmentAuthShape;
 }) =>
-  WsRpcGroup.toLayer({
+  ServerWsRpcGroup.toLayer({
     [WS_METHODS.serverProbe]: () =>
       Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
     [WS_METHODS.subscribeServerConfig]: () =>
@@ -156,9 +160,11 @@ export const layer = Layer.unwrap(
         );
         const rpcHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-          yield* RpcServer.make(WsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+          yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
-            Effect.provide(RpcAuthorization.layer(session.scopes)),
+            Effect.provide(
+              Layer.merge(RpcAuthorization.layer(session.scopes), rpcInstrumentationLayer),
+            ),
             Effect.forkScoped,
           );
           return httpEffect;

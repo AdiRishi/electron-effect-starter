@@ -29,6 +29,7 @@ import * as Redacted from "effect/Redacted";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -295,6 +296,70 @@ it.live("a storage failure ends the call without sending SQLite detail to the cl
     assert.notInclude(sent, "SQLITE");
     assert.notInclude(sent, "no such table");
     assert.include(serverLog, "no such table: notes");
+  }).pipe(Effect.provide(layerHost)),
+);
+
+const TraceRecordLine = Schema.Struct({
+  name: Schema.String,
+  spanId: Schema.String,
+  parentSpanId: Schema.optional(Schema.String),
+  attributes: Schema.Record(Schema.String, Schema.Unknown),
+  links: Schema.Array(Schema.Struct({ spanId: Schema.String })),
+  exit: Schema.Struct({ _tag: Schema.String }),
+});
+const decodeTraceRecordLine = Schema.decodeUnknownSync(Schema.fromJsonString(TraceRecordLine));
+
+it.live("each RPC call writes a root span for its method and outcome, without credentials", () =>
+  Effect.gen(function* () {
+    const secrets = yield* Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const pairingUrl = yield* auth.issueStartupPairingUrl(yield* resolveListeningOrigin);
+      const credential = new URLSearchParams(new URL(pairingUrl).hash.slice(1)).get("token") ?? "";
+      const owner = yield* signIn(credential);
+      const ownerUrl = yield* socketUrl(owner);
+      const ownerClient = yield* connect(ownerUrl);
+      yield* ownerClient[WS_METHODS.notesCreate]({ title: "Traced" });
+      yield* ownerClient[WS_METHODS.notesSubscribe]({}).pipe(Stream.take(1), Stream.runDrain);
+
+      const reader = yield* signInClient(owner, ["app:read"]);
+      const readerClient = yield* connect(yield* socketUrl(reader));
+      yield* Effect.flip(readerClient[WS_METHODS.notesCreate]({ title: "Denied" }));
+
+      return [
+        credential,
+        owner.authorization.slice("Bearer ".length),
+        new URL(ownerUrl).searchParams.get(WS_TICKET_QUERY_PARAM) ?? "",
+      ];
+    }).pipe(Effect.scoped, Effect.provide(layerServer));
+    // Read after shutdown, which writes the buffered trace records.
+    const { serverTracePath } = yield* ServerConfig.ServerConfig;
+    const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(serverTracePath));
+    const records = text
+      .trim()
+      .split("\n")
+      .map((line) => decodeTraceRecordLine(line));
+    const rpc = records.filter((record) => record.name.startsWith("ws.rpc."));
+    const sockets = records
+      .filter((record) => record.name === "GET" && record.attributes["url.path"] === WS_PATH)
+      .map((record) => record.spanId);
+
+    assert.deepStrictEqual(
+      rpc.map((record) => [record.name, record.exit._tag, record.attributes["rpc.aggregate"]]),
+      [
+        ["ws.rpc.notes.create", "Success", "notes"],
+        ["ws.rpc.notes.subscribe", "Interrupted", "notes"],
+        ["ws.rpc.notes.create", "Failure", "notes"],
+      ],
+    );
+    for (const record of rpc) {
+      assert.isUndefined(record.parentSpanId);
+      assert.include(sockets, record.links[0]?.spanId);
+      assert.strictEqual(record.attributes["rpc.method"], record.name.slice("ws.rpc.".length));
+    }
+    for (const secret of secrets) {
+      assert.isNotEmpty(secret);
+      assert.notInclude(text, secret);
+    }
   }).pipe(Effect.provide(layerHost)),
 );
 

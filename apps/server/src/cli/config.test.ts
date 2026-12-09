@@ -22,6 +22,8 @@ import * as NetService from "@starter/shared/Net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@starter/shared/HostProcess";
+import { DEFAULT_SIGNAL_EXPORT } from "@starter/shared/observability";
+import * as OtelEnvironment from "@starter/shared/otelEnvironment";
 import { deriveServerPaths } from "../config.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { resolveLocalOrigin } from "../serverRuntimeState.ts";
@@ -60,6 +62,17 @@ const liveProcess = Effect.acquireRelease(
 const layerEmptyEnv = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 
 it.layer(NodeServices.layer)("cli config resolution", (it) => {
+  const defaultObservabilityConfig = {
+    traceMinLevel: "Info",
+    traceTimingEnabled: true,
+    traceBatchWindowMs: 1_000,
+    traceMaxBytes: 10 * 1024 * 1024,
+    traceMaxFiles: 10,
+    otlpTracesUrl: undefined,
+    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+    otelEnvironment: OtelEnvironment.none,
+  } as const;
+
   const openBootstrapFd = Effect.fn(function* (payload: DesktopBackendBootstrapValue) {
     const fs = yield* FileSystem.FileSystem;
     const filePath = yield* fs.makeTempFileScoped({
@@ -251,6 +264,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
 
       expect(resolved).toEqual({
         logLevel: "Debug",
+        ...defaultObservabilityConfig,
         mode: "web",
         port: 8788,
         ...derivedPaths,
@@ -287,6 +301,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
 
       expect(resolved).toEqual({
         logLevel: "Info",
+        ...defaultObservabilityConfig,
         mode: "web",
         port: 3773,
         ...derivedPaths,
@@ -365,5 +380,53 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       ).toBe(3773);
       expect(selected).toHaveLength(2);
     }),
+  );
+  it.effect(
+    "resolves the traces endpoint through STARTER_OTLP_TRACES_URL before the OTEL variables",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "starter-cli-otel-" });
+        const resolveWith = (env: Record<string, string>) =>
+          resolveServerConfig(minimalWebFlags(baseDir), Option.none(), {
+            startupPresentation: "browser",
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+                NetService.layer,
+              ),
+            ),
+          );
+
+        const starter = yield* resolveWith({
+          STARTER_OTLP_TRACES_URL: "http://starter:4318/v1/traces",
+          STARTER_OTLP_HEADERS: "x-key=secret",
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://otel-traces:4318/custom",
+          OTEL_EXPORTER_OTLP_HEADERS: "x-key=otel",
+        });
+        const otel = yield* resolveWith({
+          OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel:4318",
+          OTEL_EXPORTER_OTLP_HEADERS: "x-key=otel",
+        });
+        const traceFile = path.join(baseDir, "elsewhere", "server.trace.ndjson");
+        const unset = yield* resolveWith({ STARTER_TRACE_FILE: traceFile });
+
+        expect(starter.otlpTracesUrl).toBe("http://starter:4318/v1/traces");
+        expect(starter.otlpTracesExport).toEqual({
+          ...DEFAULT_SIGNAL_EXPORT,
+          headers: { "x-key": "secret" },
+        });
+        expect(otel.otlpTracesUrl).toBe("http://otel:4318/v1/traces");
+        expect(otel.otlpTracesExport).toEqual({
+          ...DEFAULT_SIGNAL_EXPORT,
+          protocol: "http/protobuf",
+          headers: { "x-key": "otel" },
+        });
+        expect(unset.otlpTracesUrl).toBeUndefined();
+        expect(unset.serverTracePath).toBe(traceFile);
+        expect(yield* fs.exists(path.dirname(traceFile))).toBe(true);
+      }),
   );
 });
