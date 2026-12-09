@@ -583,6 +583,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     version: options.version,
     private: true,
     description: "Desktop and browser starter built on Effect and Electron.",
+    // The .deb target refuses to build without a homepage.
+    homepage: "https://example.com",
     author: { name: DESKTOP_PRODUCT_NAME, email: "maintainers@example.com" },
     packageManager: rootPackageJson.packageManager,
     main: `apps/desktop/${desktopPackageJson.main}`,
